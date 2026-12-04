@@ -9,6 +9,7 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
   ScrollView,
 } from 'react-native';
 
@@ -33,6 +34,7 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
   const [errors, setErrors] = useState({ name: '', mobile: '', email: '' });
+  const [busy, setBusy] = useState(false);
 
   const handleBack = () => {
     if (onBack) return onBack();
@@ -82,10 +84,17 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
     return !next.name && !next.mobile && !next.email;
   };
 
-  const handleContinue = () => {
-    if (!validate()) return;
-    if (onContinue) onContinue({ name: name.trim(), mobile, email: email.trim() });
-    // navigation?.navigate('Home');
+  // Continue sends an OTP to the mobile number, so wait for it and show any error under that field
+  const handleContinue = async () => {
+    if (busy || !validate() || !onContinue) return;
+    setBusy(true);
+    try {
+      await onContinue({ name: name.trim(), mobile, email: email.trim() });
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, mobile: e.message || String(e) }));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleLogin = () => {
@@ -169,8 +178,9 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
             style={styles.continueButton}
             activeOpacity={0.85}
             onPress={handleContinue}
+            disabled={busy}
           >
-            <Text style={styles.continueText}>Continue</Text>
+            {busy ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.continueText}>Continue</Text>}
           </TouchableOpacity>
 
           {/* Login link */}

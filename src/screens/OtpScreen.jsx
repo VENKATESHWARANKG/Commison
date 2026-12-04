@@ -9,6 +9,7 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 
 const COLORS = {
@@ -30,6 +31,7 @@ export default function OtpScreen({ navigation = null, mobile = '9876543210', on
   const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(''));
   const [timer, setTimer] = useState(RESEND_SECONDS);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const inputRefs = useRef([]);
 
   useEffect(() => {
@@ -70,23 +72,40 @@ export default function OtpScreen({ navigation = null, mobile = '9876543210', on
     }
   };
 
-  const handleVerify = (code) => {
+  const handleVerify = async (code) => {
+    if (busy) return;
     const joined = code ?? otp.join('');
     if (joined.length !== OTP_LENGTH) {
       setError('Enter the 6-digit OTP');
       return;
     }
-    if (onVerify) onVerify(joined);
-    // navigation?.navigate('Home');
+    if (!onVerify) return;
+    setBusy(true);
+    try {
+      await onVerify(joined);
+    } catch (e) {
+      // Wrong or expired code: clear the boxes so it can be typed again
+      setError(e.message || String(e));
+      setOtp(Array(OTP_LENGTH).fill(''));
+      inputRefs.current[0]?.focus();
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleResend = () => {
-    if (timer > 0) return;
+  const handleResend = async () => {
+    if (timer > 0 || busy) return;
     setOtp(Array(OTP_LENGTH).fill(''));
     setError('');
     setTimer(RESEND_SECONDS);
     inputRefs.current[0]?.focus();
-    if (onResend) onResend();
+    if (!onResend) return;
+    try {
+      await onResend();
+    } catch (e) {
+      setError(e.message || String(e));
+      setTimer(0);
+    }
   };
 
   const handleBack = () => {
@@ -129,6 +148,7 @@ export default function OtpScreen({ navigation = null, mobile = '9876543210', on
             ))}
           </View>
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          {busy ? <ActivityIndicator style={styles.verifying} color={COLORS.navy} /> : null}
 
           {/* Resend timer */}
           <TouchableOpacity
@@ -227,6 +247,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#DC2626',
     marginBottom: 8,
+  },
+  verifying: {
+    marginVertical: 8,
   },
   resendRow: {
     alignItems: 'center',

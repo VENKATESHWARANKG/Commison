@@ -9,6 +9,7 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 
 const COLORS = {
@@ -24,6 +25,7 @@ const COLORS = {
 export default function SignInScreen({ navigation = null, onBack, onSendOtp, onGoogleSignIn, onSignUp }) {
   const [mobile, setMobile] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const handleBack = () => {
     if (onBack) return onBack();
@@ -37,14 +39,22 @@ export default function SignInScreen({ navigation = null, onBack, onSendOtp, onG
     if (error) setError('');
   };
 
-  const handleSendOtp = () => {
+  const handleSendOtp = async () => {
+    if (busy) return;
     if (!/^[0-9]{10}$/.test(mobile)) {
       setError('Enter 10 digit mobile number');
       return;
     }
     setError('');
-    if (onSendOtp) onSendOtp(mobile);
-    // navigation?.navigate('OtpScreen', { mobile });
+    if (!onSendOtp) return;
+    setBusy(true);
+    try {
+      await onSendOtp(mobile);
+    } catch (e) {
+      setError(e.message || String(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleGoogleSignIn = () => {
@@ -98,8 +108,9 @@ export default function SignInScreen({ navigation = null, onBack, onSendOtp, onG
             style={styles.sendOtpButton}
             activeOpacity={0.85}
             onPress={handleSendOtp}
+            disabled={busy}
           >
-            <Text style={styles.sendOtpText}>Send OTP</Text>
+            {busy ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.sendOtpText}>Send OTP</Text>}
           </TouchableOpacity>
 
           {/* OR divider */}

@@ -19,7 +19,7 @@ import {
 import { COLORS } from '../../app/utils/theme';
 import DropdownField from '../../components/DropdownField';
 import { SCHEMA } from '../../data/schemaMeta';
-import DbSignIn, { DbNotConfigured } from '../../components/DbSignIn';
+import { DbNotConfigured } from '../../components/DbNotConfigured';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 
 const PAGE_SIZE = 50;
@@ -328,7 +328,8 @@ export default function RecordsBrowser({ onBack }) {
   } else if (checking) {
     content = <ActivityIndicator style={{ marginTop: 32 }} color={COLORS.navy} />;
   } else if (!session) {
-    content = <View style={styles.pad}><DbSignIn onSignedIn={setSession} title="Sign in to the database" /></View>;
+    // Normally unreachable: the app sends people to the mobile OTP login as soon as the session ends
+    content = <View style={styles.pad}><Text style={styles.signedOut}>Signed out. Log in again with your mobile number.</Text></View>;
   } else if (view.name === 'tables') {
     content = <TableList onOpen={(table) => setView({ name: 'rows', table })} />;
   } else if (view.name === 'rows') {
@@ -379,6 +380,7 @@ const styles = StyleSheet.create({
   signOut: { fontSize: 12, fontWeight: '600', color: COLORS.blue, textAlign: 'right' },
   body: { padding: 16, paddingBottom: 96 },
   pad: { paddingHorizontal: 16, paddingTop: 12 },
+  signedOut: { fontSize: 14, color: COLORS.gray, textAlign: 'center', marginTop: 24 },
   card: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: 16 },
   cardTitle: { fontSize: 16, fontWeight: '700', color: COLORS.navy, marginBottom: 6 },
   hint: { fontSize: 12, color: COLORS.gray, lineHeight: 18 },

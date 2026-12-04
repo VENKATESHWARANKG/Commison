@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, SafeAreaView, StyleSheet, View } from 'react-native';
-import DbSignIn, { DbNotConfigured } from '../components/DbSignIn';
+import { DbNotConfigured } from '../components/DbNotConfigured';
 import { resetWorkspaceCache } from '../lib/db/index.js';
+import { sendPhoneOtp, verifyPhoneOtp } from '../lib/phoneAuth';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 // Onboarding flow
@@ -46,6 +47,7 @@ export default function App() {
   const [screen, setScreen] = useState('welcome');
   const [history, setHistory] = useState([]);
   const [mobile, setMobile] = useState('');
+  const [afterOtp, setAfterOtp] = useState('app'); // where a verified OTP leads: 'app' (log in) or 'businessDetails' (sign up)
   const [userName, setUserName] = useState('');
   const [profile, setProfile] = useState(null); // { name, mobile, email, businessName, businessType, city, state, categories, role }
 
@@ -59,15 +61,6 @@ export default function App() {
   // ---- Database session: business records need a signed-in Supabase user ----
   const [dbSession, setDbSession] = useState(null);
   const [dbChecked, setDbChecked] = useState(!isSupabaseConfigured);
-  useEffect(() => {
-    if (!supabase) return undefined;
-    supabase.auth.getSession().then(({ data }) => { setDbSession(data.session); setDbChecked(true); });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setDbSession(session);
-      if (!session) resetWorkspaceCache();
-    });
-    return () => sub.subscription.unsubscribe();
-  }, []);
 
   // Runs a save; if the database refuses it, tell the person and stay on the form
   const saving = (fn) => async (arg) => {
@@ -96,6 +89,18 @@ export default function App() {
     setScreen(next);
   };
 
+  // The profile from onboarding is kept on the device; use it if it belongs to this mobile number
+  // (number given as 10 digits, or as Supabase stores it, e.g. 919876543210)
+  const loadStoredProfile = async (number) => {
+    const stored = await dataStore.profile.get();
+    const last10 = (number || '').replace(/\D/g, '').slice(-10);
+    if (stored && (!stored.mobile || stored.mobile === last10)) {
+      setProfile(stored);
+      setUserName((stored.name || '').split(' ')[0]);
+    }
+    if (last10) setMobile(last10);
+  };
+
   // ---- Main app navigation helpers ----
   const push = (key) => setStack((s) => [...s, key]);
   const pop = () => setStack((s) => s.slice(0, -1));
@@ -105,8 +110,9 @@ export default function App() {
     setActiveTab(tabKey);
   };
 
-  const handleLogout = () => {
-    if (supabase) supabase.auth.signOut();
+  // Forget everything about the signed-in person and go back to the welcome screen (only calls state setters,
+  // so the copy captured by the auth listener on first render stays correct)
+  const clearSignedInState = () => {
     resetWorkspaceCache();
     setProfile(null);
     setUserName('');
@@ -116,6 +122,32 @@ export default function App() {
     setActiveTab('home');
     resetTo('welcome');
   };
+
+  const handleLogout = () => {
+    clearSignedInState();
+    if (supabase) supabase.auth.signOut();
+  };
+
+  // ---- Database session (placed after the helpers it uses) ----
+  useEffect(() => {
+    if (!supabase) return undefined;
+    supabase.auth.getSession().then(async ({ data }) => {
+      setDbSession(data.session);
+      // Still logged in from last time: go straight to the app instead of asking for an OTP again
+      if (data.session) {
+        await loadStoredProfile(data.session.user.phone);
+        setScreen((s) => (s === 'welcome' ? 'app' : s));
+      }
+      setDbChecked(true);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      setDbSession(session);
+      // Logged out (here, from Profile, or the session could not be refreshed): back to the welcome screen
+      if (event === 'SIGNED_OUT') clearSignedInState();
+    });
+    return () => sub.subscription.unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribe once; the helpers it calls only use state setters
+  }, []);
 
   // Wipe every saved record and go back to the welcome screen, like a fresh install
   const handleResetData = async () => {
@@ -163,6 +195,11 @@ export default function App() {
   // ---------------------------------------------------------------
   // ONBOARDING SCREENS
   // ---------------------------------------------------------------
+  // Wait for the saved login session before choosing between the welcome screen and the app
+  if (!dbChecked && screen === 'welcome') {
+    return <SafeAreaView style={gate.safe}><ActivityIndicator style={{ marginTop: 48 }} /></SafeAreaView>;
+  }
+
   if (screen === 'welcome') {
     return <LoginScreen onLoginPress={() => go('signin')} />;
   }
@@ -171,7 +208,12 @@ export default function App() {
     return (
       <SignInScreen
         onBack={goBack}
-        onSendOtp={(mobileNumber) => { setMobile(mobileNumber); go('otp'); }}
+        onSendOtp={async (mobileNumber) => {
+          await sendPhoneOtp(mobileNumber); // errors show on the sign-in screen
+          setMobile(mobileNumber);
+          setAfterOtp('app');
+          go('otp');
+        }}
         onGoogleSignIn={() => console.log('Google sign-in tapped')}
         onSignUp={() => go('createAccount')}
       />
@@ -184,17 +226,16 @@ export default function App() {
         mobile={mobile}
         onBack={goBack}
         onVerify={async (code) => {
-          console.log('Verifying OTP', code, 'for', mobile);
-          // TODO: call your verify-OTP API. If this mobile number has no account yet,
-          // send them to 'createAccount' instead; otherwise go straight to the app.
-          const stored = await dataStore.profile.get();
-          if (stored && (!stored.mobile || stored.mobile === mobile)) {
-            setProfile(stored);
-            setUserName((stored.name || '').split(' ')[0]);
+          const session = await verifyPhoneOtp(mobile, code); // a wrong code throws and shows on the OTP screen
+          setDbSession(session);
+          if (afterOtp === 'businessDetails') {
+            go('businessDetails'); // signing up: continue onboarding
+            return;
           }
+          await loadStoredProfile(mobile);
           resetTo('app');
         }}
-        onResend={() => console.log('Resending OTP to', mobile)}
+        onResend={() => sendPhoneOtp(mobile)}
       />
     );
   }
@@ -203,11 +244,13 @@ export default function App() {
     return (
       <CreateAccountScreen
         onBack={goBack}
-        onContinue={(details) => {
-          console.log('Account details', details);
+        onContinue={async (details) => {
+          await sendPhoneOtp(details.mobile); // the number is confirmed by OTP before setup continues
           setUserName(details.name.split(' ')[0]);
           setProfile((p) => ({ ...p, name: details.name, mobile: details.mobile, email: details.email }));
-          go('businessDetails');
+          setMobile(details.mobile);
+          setAfterOtp('businessDetails');
+          go('otp');
         }}
         onLoginPress={() => resetTo('welcome')}
       />
@@ -249,14 +292,15 @@ export default function App() {
   // ---------------------------------------------------------------
   // MAIN APP (screen === 'app')
   // ---------------------------------------------------------------
-  if (!dbChecked) {
+  // No session yet (or it just ended, and the auth listener is sending them back to the welcome screen)
+  if (!dbChecked || (isSupabaseConfigured && !dbSession)) {
     return <SafeAreaView style={gate.safe}><ActivityIndicator style={{ marginTop: 48 }} /></SafeAreaView>;
   }
-  if (!isSupabaseConfigured || !dbSession) {
+  if (!isSupabaseConfigured) {
     return (
       <SafeAreaView style={gate.safe}>
         <View style={gate.body}>
-          {isSupabaseConfigured ? <DbSignIn onSignedIn={setDbSession} /> : <DbNotConfigured />}
+          <DbNotConfigured />
         </View>
       </SafeAreaView>
     );
