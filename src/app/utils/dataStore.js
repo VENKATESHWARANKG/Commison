@@ -1,4 +1,36 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Alert } from 'react-native';
+import * as remote from '../../lib/db/index.js';
+import { supabase } from '../../lib/supabase';
+
+// Business records (parties, ledgers, invoices, returns, payments, settlements) live in the Supabase database
+// (src/lib/db), and so do orders, expenses, transporters and LRs. Only the signed-up profile stays on this device.
+remote.setClient(supabase);
+remote.setProfileLoader(async () => {
+  const raw = await AsyncStorage.getItem('data:profile');
+  return raw ? JSON.parse(raw) : null;
+});
+
+// Screens load lists without a try/catch; show the problem once and give them an empty list instead of hanging
+let lastAlert = 0;
+function fromDatabase(store, label) {
+  return {
+    getAll: async () => {
+      try {
+        return await store.getAll();
+      } catch (e) {
+        console.error(`load ${label}`, e);
+        if (Date.now() - lastAlert > 4000) {
+          lastAlert = Date.now();
+          Alert.alert('Could not load data', e.message || String(e));
+        }
+        return [];
+      }
+    },
+    add: (item) => store.add(item),
+    remove: (id) => store.remove(id),
+  };
+}
 
 const KEYS = {
   ledgers: 'data:ledgers',
@@ -13,6 +45,7 @@ const KEYS = {
   orders: 'data:orders',
   journals: 'data:journals',
   profile: 'data:profile',
+  transfers: 'data:transfers',
 };
 
 async function getList(key) {
@@ -83,18 +116,29 @@ const profileStore = {
 };
 
 export const dataStore = {
-  ledgers: makeEntity(KEYS.ledgers),
-  buyers: makeEntity(KEYS.buyers),
-  sellers: makeEntity(KEYS.sellers),
-  invoices: makeEntity(KEYS.invoices),
-  payments: makeEntity(KEYS.payments),
-  expenses: makeEntity(KEYS.expenses),
+  ledgers: fromDatabase(remote.ledgers, 'ledgers'),
+  buyers: fromDatabase(remote.buyers, 'buyers'),
+  sellers: fromDatabase(remote.sellers, 'sellers'),
+  invoices: fromDatabase(remote.invoices, 'invoices'),
+  payments: fromDatabase(remote.payments, 'payments'),
+  expenses: fromDatabase(remote.expenses, 'expenses'),
   returns: makeEntity(KEYS.returns),
-  transporters: makeEntity(KEYS.transporters),
-  lrs: makeEntity(KEYS.lrs),
-  orders: makeEntity(KEYS.orders),
-  journals: makeEntity(KEYS.journals),
+  transporters: fromDatabase(remote.transporters, 'transporters'),
+  lrs: fromDatabase(remote.lrs, 'LRs'),
+  orders: fromDatabase(remote.orders, 'orders'),
+  journals: fromDatabase(remote.journals, 'settlements'),
   profile: profileStore,
+  transfers: fromDatabase(remote.transfers, 'transfer returns'),
+  // Deletes what is kept on this device (the signed-up profile). Database records are not touched.
+  clearAll: async () => {
+    try {
+      await AsyncStorage.multiRemove(Object.values(KEYS));
+      return true;
+    } catch (e) {
+      console.error('dataStore clear error', e);
+      return false;
+    }
+  },
 };
 
 export default dataStore;

@@ -1,30 +1,45 @@
-import { useEffect, useMemo, useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
-  Alert,
-  FlatList,
-  SafeAreaView,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
+  View,
   Text,
   TouchableOpacity,
-  View,
+  StyleSheet,
+  SafeAreaView,
+  StatusBar,
+  FlatList,
+  ScrollView,
+  Alert,
 } from 'react-native';
+import { COLORS } from '../app/utils/theme';
 import { dataStore } from '../app/utils/dataStore';
 import { isReturn } from '../app/utils/invoiceHelpers';
-import { COLORS } from '../app/utils/theme';
 
 const FILTERS = ['All', 'Sales Return', 'Purchase Return', 'Transfer Goods Return'];
 
 function toReturnRow(record) {
   return {
     id: record.id,
+    kind: 'invoice',
     type: record.invoiceType, // 'Sales Return' | 'Purchase Return' | 'Transfer Goods Return'
     // a transfer return runs buyer -> seller (the goods go back the way they came)
     party: record.invoiceType === 'Transfer Goods Return' ? `${record.buyer} → ${record.seller}` : record.party,
     againstInvoice: record.originalInvoice || '—',
     amount: `₹ ${(Number(record.amount) || 0).toLocaleString('en-IN')}`,
     date: record.date,
+  };
+}
+
+// A Transfer Goods Return is an entry against existing invoices (kept in the transfers store)
+function toTransferReturnRow(record) {
+  return {
+    id: record.id,
+    kind: 'transfer',
+    type: 'Transfer Goods Return',
+    party: `${record.buyer} → ${record.seller}`,
+    againstInvoice: (record.invoices || []).map((i) => i.id).join(', ') || '—',
+    amount: `₹ ${(Number(record.amount) || 0).toLocaleString('en-IN')}`,
+    date: record.date,
+    createdAt: record.createdAt || '',
   };
 }
 
@@ -45,10 +60,11 @@ export default function ViewReturnsScreen({ navigation = null, onBack, onReturnP
   useEffect(() => {
     let isMounted = true;
     (async () => {
-      const invoices = await dataStore.invoices.getAll();
-      const returnRecords = invoices
-        .filter(isReturn)
-        .map(toReturnRow);
+      const [invoices, transfers] = await Promise.all([dataStore.invoices.getAll(), dataStore.transfers.getAll()]);
+      const returnRecords = [
+        ...invoices.filter(isReturn).map(toReturnRow),
+        ...transfers.filter((x) => x.entryType === 'transfer-return').map(toTransferReturnRow),
+      ];
       if (isMounted) {
         setReturns(returnRecords);
         setLoading(false);
@@ -72,8 +88,12 @@ export default function ViewReturnsScreen({ navigation = null, onBack, onReturnP
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            await dataStore.invoices.remove(item.id);
-            setReturns((prev) => prev.filter((r) => r.id !== item.id));
+            try {
+              await (item.kind === 'transfer' ? dataStore.transfers : dataStore.invoices).remove(item.id);
+              setReturns((prev) => prev.filter((r) => r.id !== item.id));
+            } catch (e) {
+              Alert.alert('Could not delete', e.message || String(e));
+            }
           },
         },
       ]

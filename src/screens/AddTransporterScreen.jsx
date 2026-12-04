@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { COLORS } from '../app/utils/theme';
+import DateField, { formatDate } from '../components/DateField';
 import { validateName, validateMobile, validateRequired } from '../app/utils/validators';
 
 export default function AddTransporterScreen({ navigation = null, onBack, onSave }) {
@@ -19,6 +20,7 @@ export default function AddTransporterScreen({ navigation = null, onBack, onSave
   const [mobile, setMobile] = useState('');
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [licenseNumber, setLicenseNumber] = useState('');
+  const [licenseExpiry, setLicenseExpiry] = useState(null);
   const [errors, setErrors] = useState({});
 
   const handleBack = () => {
@@ -33,6 +35,8 @@ export default function AddTransporterScreen({ navigation = null, onBack, onSave
       name: validateName(name),
       mobile: validateMobile(mobile),
       vehicleNumber: validateRequired(vehicleNumber, 'Vehicle number'),
+      // A driver's licence is stored with its expiry date
+      licenseExpiry: licenseNumber.trim() && !licenseExpiry ? 'Licence expiry date is required' : '',
     };
     setErrors(next);
     return Object.values(next).every((v) => !v);
@@ -40,7 +44,13 @@ export default function AddTransporterScreen({ navigation = null, onBack, onSave
 
   const handleSave = () => {
     if (!validate()) return;
-    if (onSave) onSave({ name: name.trim(), mobile, vehicleNumber: vehicleNumber.trim().toUpperCase(), licenseNumber: licenseNumber.trim() });
+    if (onSave) onSave({
+      name: name.trim(),
+      mobile,
+      vehicleNumber: vehicleNumber.trim().toUpperCase(),
+      licenseNumber: licenseNumber.trim(),
+      licenseExpiry: licenseNumber.trim() && licenseExpiry ? formatDate(licenseExpiry) : '',
+    });
   };
 
   return (
@@ -106,9 +116,22 @@ export default function AddTransporterScreen({ navigation = null, onBack, onSave
               placeholderTextColor={COLORS.lightGray}
               autoCapitalize="characters"
               value={licenseNumber}
-              onChangeText={setLicenseNumber}
+              onChangeText={(t) => { setLicenseNumber(t); clearError('licenseExpiry'); }}
             />
           </View>
+
+          {licenseNumber.trim() ? (
+            <>
+              <Text style={[styles.label, styles.labelSpacing]}>License Expiry</Text>
+              <DateField
+                value={licenseExpiry}
+                onChange={(d) => { setLicenseExpiry(d); clearError('licenseExpiry'); }}
+                placeholder="Select expiry date"
+                error={errors.licenseExpiry}
+              />
+              {errors.licenseExpiry ? <Text style={styles.errorText}>{errors.licenseExpiry}</Text> : null}
+            </>
+          ) : null}
 
           <TouchableOpacity style={styles.saveButton} activeOpacity={0.85} onPress={handleSave}>
             <Text style={styles.saveText}>Save Transporter</Text>

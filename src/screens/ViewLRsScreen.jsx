@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -7,14 +7,12 @@ import {
   SafeAreaView,
   StatusBar,
   FlatList,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { COLORS } from '../app/utils/theme';
+import { dataStore } from '../app/utils/dataStore';
 
-const SAMPLE_LRS = [
-  { id: 'LR-5012', transporter: 'Sharma Transport', from: 'Bengaluru', to: 'Chennai', status: 'In Transit', date: '23 May 2024' },
-  { id: 'LR-5011', transporter: 'Kumar Logistics', from: 'Mumbai', to: 'Pune', status: 'Delivered', date: '21 May 2024' },
-  { id: 'LR-5010', transporter: 'Sharma Transport', from: 'Delhi', to: 'Jaipur', status: 'Delivered', date: '19 May 2024' },
-];
 
 function StatusPill({ status }) {
   const delivered = status === 'Delivered';
@@ -27,7 +25,51 @@ function StatusPill({ status }) {
   );
 }
 
-export default function ViewLRsScreen({ navigation = null, lrs = SAMPLE_LRS, onBack, onLRPress, onAddLR }) {
+// LRs are loaded from the database (shipment table) every time this screen opens
+export default function ViewLRsScreen({ navigation = null, onBack, onLRPress, onAddLR }) {
+  const [lrs, setLrs] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let isMounted = true;
+    (async () => {
+      const rows = await dataStore.lrs.getAll();
+      if (isMounted) {
+        setLrs(rows);
+        setLoading(false);
+      }
+    })();
+    return () => { isMounted = false; };
+  }, []);
+
+  const showLR = (item) => {
+    if (onLRPress) return onLRPress(item);
+    const lines = [
+      `${item.from} → ${item.to}`,
+      item.transporter ? `Transporter: ${item.transporter}` : '',
+      item.vehicleNumber ? `Vehicle: ${item.vehicleNumber}` : '',
+      item.packages ? `Packages: ${item.packages}` : '',
+      item.freight ? `Freight: ₹ ${Number(item.freight).toLocaleString('en-IN')}` : '',
+      item.invoice ? `Invoice: ${item.invoice}` : '',
+      item.notes ? `Notes: ${item.notes}` : '',
+    ].filter(Boolean);
+    Alert.alert(`${item.id} · ${item.status}`, lines.join('\n'), [
+      { text: 'Close', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await dataStore.lrs.remove(item.id);
+            setLrs((prev) => prev.filter((l) => l.id !== item.id));
+          } catch (e) {
+            Alert.alert('Could not delete', e.message || String(e));
+          }
+        },
+      },
+    ]);
+  };
+
   const handleBack = () => {
     if (onBack) return onBack();
     if (navigation) navigation.goBack();
@@ -41,7 +83,7 @@ export default function ViewLRsScreen({ navigation = null, lrs = SAMPLE_LRS, onB
         <TouchableOpacity onPress={handleBack} style={styles.backButton}>
           <Text style={styles.backArrow}>←</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>LR's (Lorry Receipts)</Text>
+        <Text style={styles.headerTitle}>{"LR's (Lorry Receipts)"}</Text>
         <TouchableOpacity onPress={onAddLR} style={styles.backButton}>
           <Text style={styles.addIcon}>➕</Text>
         </TouchableOpacity>
@@ -55,13 +97,15 @@ export default function ViewLRsScreen({ navigation = null, lrs = SAMPLE_LRS, onB
           <TouchableOpacity
             style={styles.lrRow}
             activeOpacity={0.7}
-            onPress={() => onLRPress && onLRPress(item)}
+            onPress={() => showLR(item)}
           >
             <View style={styles.lrTopRow}>
               <Text style={styles.lrId}>{item.id}</Text>
               <StatusPill status={item.status} />
             </View>
-            <Text style={styles.transporterText}>{item.transporter}</Text>
+            <Text style={styles.transporterText}>
+              {[item.transporter, item.vehicleNumber].filter(Boolean).join(' · ') || 'No transporter'}
+            </Text>
             <View style={styles.routeRow}>
               <Text style={styles.routeText}>{item.from}</Text>
               <Text style={styles.routeArrow}>→</Text>
@@ -70,7 +114,9 @@ export default function ViewLRsScreen({ navigation = null, lrs = SAMPLE_LRS, onB
             </View>
           </TouchableOpacity>
         )}
-        ListEmptyComponent={<Text style={styles.emptyText}>No LR's recorded yet</Text>}
+        ListEmptyComponent={
+          loading ? <ActivityIndicator style={{ marginTop: 32 }} color={COLORS.navy} /> : <Text style={styles.emptyText}>{"No LR's recorded yet. Tap ➕ to add one."}</Text>
+        }
       />
     </SafeAreaView>
   );

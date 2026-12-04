@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { dataStore } from '../app/utils/dataStore';
+import DateField, { formatDate } from '../components/DateField';
 import { COLORS } from '../app/utils/theme';
 import { validateAmount, validateRequired } from '../app/utils/validators';
 import DropdownField from '../components/DropdownField';
@@ -26,7 +27,7 @@ export default function RecordExpenseScreen({ navigation = null, onBack, onSave 
   const [amount, setAmount] = useState('');
   const [paidFrom, setPaidFrom] = useState('');
   const [mode, setMode] = useState('Cash');
-  const [date, setDate] = useState('');
+  const [date, setDate] = useState(new Date());
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState({});
   const [sourceAccounts, setSourceAccounts] = useState([]);
@@ -60,7 +61,7 @@ export default function RecordExpenseScreen({ navigation = null, onBack, onSave 
       category: validateRequired(category, 'Category'),
       amount: validateAmount(amount),
       paidFrom: validateRequired(paidFrom, 'Paid From account'),
-      date: validateRequired(date, 'Date'),
+      date: date ? '' : 'Date is required',
     };
     setErrors(next);
     return Object.values(next).every((v) => !v);
@@ -68,7 +69,7 @@ export default function RecordExpenseScreen({ navigation = null, onBack, onSave 
 
   const handleSave = () => {
     if (!validate()) return;
-    if (onSave) onSave({ category, amount, paidFrom, mode, date, notes: notes.trim() });
+    if (onSave) onSave({ category, amount, paidFrom, mode, date: formatDate(date), notes: notes.trim() });
   };
 
   return (
@@ -114,7 +115,7 @@ export default function RecordExpenseScreen({ navigation = null, onBack, onSave 
             <Text style={styles.hintText}>Loading accounts…</Text>
           ) : sourceAccounts.length === 0 ? (
             <Text style={styles.hintText}>
-              No Cash or Bank ledgers yet — create one under "Create Ledger" first.
+              No Cash or Bank ledgers yet — create one under Create Ledger first.
             </Text>
           ) : (
             <DropdownField
@@ -132,15 +133,12 @@ export default function RecordExpenseScreen({ navigation = null, onBack, onSave 
           <RadioGroup value={mode} options={PAYMENT_MODES} onChange={setMode} />
 
           <Text style={[styles.label, styles.labelSpacing]}>Expense Date</Text>
-          <View style={[styles.inputRow, errors.date ? styles.inputRowError : null]}>
-            <TextInput
-              style={styles.input}
-              placeholder="DD/MM/YYYY"
-              placeholderTextColor={COLORS.lightGray}
-              value={date}
-              onChangeText={(t) => { setDate(t); clearError('date'); }}
-            />
-          </View>
+          <DateField
+            value={date}
+            onChange={(d) => { setDate(d); clearError('date'); }}
+            error={errors.date}
+            maximumDate={new Date()}
+          />
           {errors.date ? <Text style={styles.errorText}>{errors.date}</Text> : null}
 
           <Text style={[styles.label, styles.labelSpacing]}>Notes (optional)</Text>

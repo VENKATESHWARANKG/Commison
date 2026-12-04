@@ -1,18 +1,18 @@
-import { useEffect, useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  Alert,
-  FlatList,
-  SafeAreaView,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
+  View,
   Text,
   TouchableOpacity,
-  View,
+  StyleSheet,
+  SafeAreaView,
+  StatusBar,
+  FlatList,
+  ScrollView,
+  Alert,
 } from 'react-native';
-import { dataStore } from '../app/utils/dataStore';
 import { COLORS } from '../app/utils/theme';
 import BottomTabBar from '../components/BottomTabBar';
+import { dataStore } from '../app/utils/dataStore';
 
 const FILTERS = ['All', 'Payment', 'Receipt', 'Contra', 'Settlement'];
 
@@ -90,8 +90,12 @@ export default function PaymentsScreen({
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            await (item.kind === 'settlement' ? dataStore.journals : dataStore.payments).remove(item.id);
-            setPayments((prev) => prev.filter((p) => !(p.id === item.id && p.kind === item.kind)));
+            try {
+              await (item.kind === 'settlement' ? dataStore.journals : dataStore.payments).remove(item.id);
+              setPayments((prev) => prev.filter((p) => !(p.id === item.id && p.kind === item.kind)));
+            } catch (e) {
+              Alert.alert('Could not delete', e.message || String(e));
+            }
           },
         },
       ]

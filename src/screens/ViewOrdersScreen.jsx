@@ -65,8 +65,12 @@ export default function ViewOrdersScreen({ navigation = null, onBack, onAddOrder
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          await dataStore.orders.remove(item.id);
-          setOrders((prev) => prev.filter((o) => o.id !== item.id));
+          try {
+            await dataStore.orders.remove(item.id);
+            setOrders((prev) => prev.filter((o) => o.id !== item.id));
+          } catch (e) {
+            Alert.alert('Could not delete', e.message || String(e));
+          }
         },
       },
     ]);

@@ -71,12 +71,14 @@ export default function InvoicesScreen({
   useEffect(() => {
     let isMounted = true;
     (async () => {
-      const [records, payments] = await Promise.all([
+      const [records, payments, journals, transfers] = await Promise.all([
         dataStore.invoices.getAll(),
         dataStore.payments.getAll(),
+        dataStore.journals.getAll(),
+        dataStore.transfers.getAll(),
       ]);
       if (isMounted) {
-        setInvoices(summarizeInvoices(records, payments).map(toInvoiceRow));
+        setInvoices(summarizeInvoices(records, payments, journals, transfers).map(toInvoiceRow));
         setLoading(false);
       }
     })();
@@ -109,9 +111,13 @@ export default function InvoicesScreen({
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            await dataStore.invoices.remove(item.id);
-            setInvoices((prev) => prev.filter((i) => i.id !== item.id));
-            if (breakupInvoice && breakupInvoice.id === item.id) setBreakupInvoice(null);
+            try {
+              await dataStore.invoices.remove(item.id);
+              setInvoices((prev) => prev.filter((i) => i.id !== item.id));
+              if (breakupInvoice && breakupInvoice.id === item.id) setBreakupInvoice(null);
+            } catch (e) {
+              Alert.alert('Could not delete', e.message || String(e));
+            }
           },
         },
       ]

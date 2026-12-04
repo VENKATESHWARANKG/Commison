@@ -63,12 +63,16 @@ export default function PartiesScreen({
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            if (tab === 'buyers') {
-              await dataStore.buyers.remove(item.id);
-              setBuyers((prev) => prev.filter((p) => p.id !== item.id));
-            } else {
-              await dataStore.sellers.remove(item.id);
-              setSellers((prev) => prev.filter((p) => p.id !== item.id));
+            try {
+              if (tab === 'buyers') {
+                await dataStore.buyers.remove(item.id);
+                setBuyers((prev) => prev.filter((p) => p.id !== item.id));
+              } else {
+                await dataStore.sellers.remove(item.id);
+                setSellers((prev) => prev.filter((p) => p.id !== item.id));
+              }
+            } catch (e) {
+              Alert.alert('Could not delete', e.message || String(e));
             }
           },
         },

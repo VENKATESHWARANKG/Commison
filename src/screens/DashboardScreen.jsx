@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -8,8 +8,14 @@ import {
   StatusBar,
   ScrollView,
   Platform,
+  Modal,
+  Pressable,
 } from 'react-native';
 import BottomTabBar from '../components/BottomTabBar';
+import { dataStore } from '../app/utils/dataStore';
+import { summarizeInvoices, getSide } from '../app/utils/invoiceHelpers';
+import { PERIOD_OPTIONS, periodRange, periodLabel, inRange } from '../app/utils/periods';
+import DateField from '../components/DateField';
 
 const COLORS = {
   navy: '#1B2559',
@@ -26,13 +32,12 @@ const COLORS = {
   orangeBg: '#FFF3E8',
   purpleBg: '#F1EEFB',
   purple: '#7C5CFC',
+  red: '#DC2626',
 };
 
-const SUMMARY_CARDS = [
-  { key: 'sales', label: 'Total Sales', value: '₹ 1,25,000', emoji: '💰', bg: COLORS.greenBg, tint: COLORS.green },
-  { key: 'commission', label: 'Commission', value: '₹ 8,500', emoji: '🎯', bg: COLORS.purpleBg, tint: COLORS.purple },
-  { key: 'pending', label: 'Pending Payments', value: '₹ 45,000', emoji: '⏳', bg: COLORS.orangeBg, tint: COLORS.orange },
-];
+const round2 = (n) => Math.round(n * 100) / 100;
+const money = (n) => `₹ ${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
 
 const QUICK_ACTIONS = [
   { key: 'createInvoice', label: 'Create Invoice', emoji: '🧾', bg: COLORS.greenBg, tint: COLORS.green },
@@ -43,10 +48,19 @@ const QUICK_ACTIONS = [
   { key: 'viewReturns', label: 'View Return', emoji: '↩️', bg: COLORS.greenBg, tint: COLORS.green },
 ];
 
-const RECENT_INVOICES = [
-  { id: 'INV-10023', name: 'Ravi Traders', status: 'Paid', amount: '₹ 25,000', date: '23 May 2024' },
-  { id: 'INV-10022', name: 'S.K. Enterprises', status: 'Pending', amount: '₹ 18,750', date: '23 May 2024' },
-];
+const RECENT_LIMIT = 5;
+
+// A saved invoice (summarized with its payments/returns) as one row of the Recent Invoices list
+function toRecentRow(s) {
+  return {
+    id: s.id,
+    name: getSide(s) === 'transfer' ? `${s.seller} → ${s.buyer}` : s.party || `Cash · ${s.account || 'Cash'}`,
+    status: s.balance <= 0 ? 'Paid' : 'Pending',
+    amount: `₹ ${(Number(s.gross) || 0).toLocaleString('en-IN')}`,
+    date: s.date,
+    createdAt: s.createdAt || '',
+  };
+}
 
 function StatusBadge({ status }) {
   const isPaid = status === 'Paid';
@@ -69,6 +83,93 @@ export default function DashboardScreen({
   onInvoicePress,
   onTabPress,
 }) {
+  const [summaries, setSummaries] = useState([]); // every saved invoice, with its payments/returns applied
+
+  // Business Summary period: 'today' | 'week' | 'month' | 'year' | 'custom'
+  const [period, setPeriod] = useState('today');
+  const [customFrom, setCustomFrom] = useState(null);
+  const [customTo, setCustomTo] = useState(null);
+  const [pickerVisible, setPickerVisible] = useState(false);
+  const [draftFrom, setDraftFrom] = useState(null); // custom dates being chosen in the picker
+  const [draftTo, setDraftTo] = useState(null);
+  const [showCustom, setShowCustom] = useState(false);
+  const [customError, setCustomError] = useState('');
+
+  // Loads on every mount, so an invoice created moments ago shows up when you come back here
+  useEffect(() => {
+    let isMounted = true;
+    (async () => {
+      const [records, payments, journals, transfers] = await Promise.all([
+        dataStore.invoices.getAll(),
+        dataStore.payments.getAll(),
+        dataStore.journals.getAll(),
+        dataStore.transfers.getAll(),
+      ]);
+      if (!isMounted) return;
+      setSummaries(summarizeInvoices(records, payments, journals, transfers));
+    })();
+    return () => { isMounted = false; };
+  }, []);
+
+  const recentInvoices = useMemo(() => {
+    const rows = summaries.map(toRecentRow);
+    rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))); // newest first
+    return rows.slice(0, RECENT_LIMIT);
+  }, [summaries]);
+
+  // Sales = invoices to buyers (Sales and Transfer Goods) dated in the period, less their returns.
+  // Pending = what those buyers still owe on them.
+  const totals = useMemo(() => {
+    const range = periodRange(period, customFrom, customTo);
+    let sales = 0;
+    let pending = 0;
+    summaries.forEach((inv) => {
+      const side = getSide(inv);
+      if ((side !== 'sales' && side !== 'transfer') || !inRange(inv, range)) return;
+      sales += Math.max((Number(inv.gross) || 0) - (Number(inv.returned) || 0), 0);
+      pending += side === 'transfer' ? Number(inv.balanceIn) || 0 : Number(inv.balance) || 0;
+    });
+    return { sales: round2(sales), pending: round2(pending) };
+  }, [summaries, period, customFrom, customTo]);
+
+  const summaryCards = [
+    { key: 'sales', label: 'Total Sales', value: money(totals.sales), emoji: '💰', bg: COLORS.greenBg, tint: COLORS.green },
+    // Commission isn't recorded anywhere in the app yet, so there is nothing to total
+    { key: 'commission', label: 'Commission', value: '—', emoji: '🎯', bg: COLORS.purpleBg, tint: COLORS.purple },
+    { key: 'pending', label: 'Pending Payments', value: money(totals.pending), emoji: '⏳', bg: COLORS.orangeBg, tint: COLORS.orange },
+  ];
+
+  const openPicker = () => {
+    setDraftFrom(customFrom);
+    setDraftTo(customTo);
+    setShowCustom(period === 'custom');
+    setCustomError('');
+    setPickerVisible(true);
+  };
+
+  const choosePeriod = (key) => {
+    if (key === 'custom') {
+      setShowCustom(true);
+      return;
+    }
+    setPeriod(key);
+    setPickerVisible(false);
+  };
+
+  const applyCustom = () => {
+    if (!draftFrom || !draftTo) {
+      setCustomError('Choose both a start and an end date');
+      return;
+    }
+    if (draftFrom > draftTo) {
+      setCustomError('The start date must be on or before the end date');
+      return;
+    }
+    setCustomFrom(draftFrom);
+    setCustomTo(draftTo);
+    setPeriod('custom');
+    setPickerVisible(false);
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -95,13 +196,13 @@ export default function DashboardScreen({
         {/* Business Summary */}
         <View style={styles.sectionRow}>
           <Text style={styles.sectionTitle}>Business Summary</Text>
-          <TouchableOpacity style={styles.todayPill}>
-            <Text style={styles.todayText}>Today ⌄</Text>
+          <TouchableOpacity style={styles.todayPill} onPress={openPicker}>
+            <Text style={styles.todayText}>{periodLabel(period, customFrom, customTo)} ⌄</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.summaryRow}>
-          {SUMMARY_CARDS.map((card) => (
+          {summaryCards.map((card) => (
             <View key={card.key} style={styles.summaryCard}>
               <View style={[styles.summaryIconWrap, { backgroundColor: card.bg }]}>
                 <Text style={styles.summaryIconEmoji}>{card.emoji}</Text>
@@ -138,7 +239,13 @@ export default function DashboardScreen({
           </TouchableOpacity>
         </View>
 
-        {RECENT_INVOICES.map((invoice) => (
+        {recentInvoices.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyText}>No invoices yet. Tap Create Invoice to add your first one.</Text>
+          </View>
+        ) : null}
+
+        {recentInvoices.map((invoice) => (
           <TouchableOpacity
             key={invoice.id}
             style={styles.invoiceRow}
@@ -159,6 +266,52 @@ export default function DashboardScreen({
 
         <View style={{ height: 12 }} />
       </ScrollView>
+
+      {/* Business Summary period picker */}
+      <Modal visible={pickerVisible} transparent animationType="fade" onRequestClose={() => setPickerVisible(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setPickerVisible(false)}>
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Show summary for</Text>
+            {PERIOD_OPTIONS.map((opt) => {
+              const selected = opt.key === 'custom' ? showCustom : !showCustom && period === opt.key;
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  style={[styles.periodOption, selected ? styles.periodOptionSelected : null]}
+                  onPress={() => choosePeriod(opt.key)}
+                >
+                  <Text style={[styles.periodOptionText, selected ? styles.periodOptionTextSelected : null]}>{opt.label}</Text>
+                  {selected ? <Text style={styles.periodCheck}>✓</Text> : null}
+                </TouchableOpacity>
+              );
+            })}
+
+            {showCustom ? (
+              <View style={styles.customWrap}>
+                <Text style={styles.customLabel}>From</Text>
+                <DateField
+                  value={draftFrom}
+                  onChange={(d) => { setDraftFrom(d); setCustomError(''); }}
+                  placeholder="Start date"
+                  maximumDate={new Date()}
+                />
+                <Text style={[styles.customLabel, styles.customLabelSpacing]}>To</Text>
+                <DateField
+                  value={draftTo}
+                  onChange={(d) => { setDraftTo(d); setCustomError(''); }}
+                  placeholder="End date"
+                  minimumDate={draftFrom || undefined}
+                  maximumDate={new Date()}
+                />
+                {customError ? <Text style={styles.customError}>{customError}</Text> : null}
+                <TouchableOpacity style={styles.applyButton} onPress={applyCustom}>
+                  <Text style={styles.applyText}>Apply</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Bottom tab bar */}
       <BottomTabBar activeTab="home" onTabPress={onTabPress} />
@@ -315,6 +468,55 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: COLORS.blue,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: 18,
+    padding: 18,
+  },
+  modalTitle: { fontSize: 16, fontWeight: '700', color: COLORS.navy, marginBottom: 12 },
+  periodOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 13,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  periodOptionSelected: { backgroundColor: '#EEF2FF' },
+  periodOptionText: { fontSize: 15, color: COLORS.navy },
+  periodOptionTextSelected: { fontWeight: '700', color: COLORS.blue },
+  periodCheck: { fontSize: 15, fontWeight: '700', color: COLORS.blue },
+  customWrap: { marginTop: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: COLORS.border },
+  customLabel: { fontSize: 13, fontWeight: '600', color: COLORS.navy, marginBottom: 8 },
+  customLabelSpacing: { marginTop: 12 },
+  customError: { fontSize: 12, color: COLORS.red, marginTop: 8 },
+  applyButton: {
+    backgroundColor: COLORS.navy,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 16,
+  },
+  applyText: { color: COLORS.white, fontSize: 15, fontWeight: '600' },
+  emptyCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 16,
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 13,
+    color: COLORS.gray,
+    textAlign: 'center',
   },
   invoiceRow: {
     flexDirection: 'row',

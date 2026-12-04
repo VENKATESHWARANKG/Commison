@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import { BackHandler } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, SafeAreaView, StyleSheet, View } from 'react-native';
+import DbSignIn, { DbNotConfigured } from '../components/DbSignIn';
+import { resetWorkspaceCache } from '../lib/db/index.js';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 // Onboarding flow
 import BusinessDetailsScreen from '../screens/BusinessDetailsScreen';
@@ -26,6 +29,7 @@ import CreatePaymentScreen from '../screens/CreatePaymentScreen';
 import RecordExpenseScreen from '../screens/RecordExpenseScreen';
 import ReportsScreen from '../screens/ReportsScreen';
 import ViewLRsScreen from '../screens/ViewLRsScreen';
+import AddLRScreen from '../screens/AddLRScreen';
 import ViewReturnsScreen from '../screens/ViewReturnsScreen';
 
 import { dataStore } from '../app/utils/dataStore';
@@ -34,6 +38,7 @@ import MenuDrawer from '../components/MenuDrawer';
 import CreateOrderScreen from '../screens/CreateOrderScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import ViewOrdersScreen from '../screens/ViewOrdersScreen';
+import RecordsBrowser from '../screens/records/RecordsBrowser';
 
 export default function App() {
   // ---- Onboarding state ----
@@ -50,6 +55,29 @@ export default function App() {
   const [menuVisible, setMenuVisible] = useState(false); // the side menu opened from the dashboard's ☰
 
   const stackScreen = stack.length > 0 ? stack[stack.length - 1] : null;
+
+  // ---- Database session: business records need a signed-in Supabase user ----
+  const [dbSession, setDbSession] = useState(null);
+  const [dbChecked, setDbChecked] = useState(!isSupabaseConfigured);
+  useEffect(() => {
+    if (!supabase) return undefined;
+    supabase.auth.getSession().then(({ data }) => { setDbSession(data.session); setDbChecked(true); });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      setDbSession(session);
+      if (!session) resetWorkspaceCache();
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // Runs a save; if the database refuses it, tell the person and stay on the form
+  const saving = (fn) => async (arg) => {
+    try {
+      await fn(arg);
+    } catch (e) {
+      console.error('save failed', e);
+      Alert.alert('Could not save', e.message || String(e));
+    }
+  };
 
   // ---- Onboarding navigation helpers ----
   const go = (next) => {
@@ -78,6 +106,8 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    if (supabase) supabase.auth.signOut();
+    resetWorkspaceCache();
     setProfile(null);
     setUserName('');
     setMobile('');
@@ -85,6 +115,12 @@ export default function App() {
     setStack([]);
     setActiveTab('home');
     resetTo('welcome');
+  };
+
+  // Wipe every saved record and go back to the welcome screen, like a fresh install
+  const handleResetData = async () => {
+    await dataStore.clearAll();
+    handleLogout();
   };
 
   // A few Quick Action keys correspond to switching tabs rather than pushing a full-screen form
@@ -213,14 +249,32 @@ export default function App() {
   // ---------------------------------------------------------------
   // MAIN APP (screen === 'app')
   // ---------------------------------------------------------------
+  if (!dbChecked) {
+    return <SafeAreaView style={gate.safe}><ActivityIndicator style={{ marginTop: 48 }} /></SafeAreaView>;
+  }
+  if (!isSupabaseConfigured || !dbSession) {
+    return (
+      <SafeAreaView style={gate.safe}>
+        <View style={gate.body}>
+          {isSupabaseConfigured ? <DbSignIn onSignedIn={setDbSession} /> : <DbNotConfigured />}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (stackScreen === 'createInvoice') {
     return (
       <CreateInvoiceScreen
         onBack={pop}
-        onSave={async (saved) => {
+        onSave={saving(async (saved) => {
           // The screen sends one record per invoice (several when "Without Invoice" has multiple entries)
           const records = Array.isArray(saved) ? saved : [saved];
           for (const record of records) {
+            // A Transfer Goods Return is an entry against existing invoices, not an invoice: it has its own store
+            if (record.entryType === 'transfer-return') {
+              await dataStore.transfers.add(record);
+              continue;
+            }
             let id = record.id;
             if (!id) {
               const existing = await dataStore.invoices.getAll();
@@ -232,7 +286,7 @@ export default function App() {
             await dataStore.invoices.add({ ...record, id });
           }
           pop();
-        }}
+        })}
       />
     );
   }
@@ -241,7 +295,7 @@ export default function App() {
     return (
       <CreateLedgerScreen
         onBack={pop}
-        onSave={async (ledger) => {
+        onSave={saving(async (ledger) => {
           await dataStore.ledgers.add(ledger);
           // Sundry Debtors = parties who owe you (your Buyers); Sundry Creditors = parties you owe (your Sellers).
           // Registering them here too means they immediately show up on the Parties screen.
@@ -251,7 +305,7 @@ export default function App() {
             await dataStore.sellers.add({ name: ledger.ledgerName, mobile: '' });
           }
           pop();
-        }}
+        })}
       />
     );
   }
@@ -260,7 +314,7 @@ export default function App() {
     return (
       <CreatePaymentScreen
         onBack={pop}
-        onSave={async (saved) => {
+        onSave={saving(async (saved) => {
           // One payment, or several when a multiple-invoice payment has different dates per invoice
           const items = Array.isArray(saved) ? saved : [saved];
           for (const item of items) {
@@ -276,7 +330,7 @@ export default function App() {
             }
           }
           pop();
-        }}
+        })}
       />
     );
   }
@@ -301,6 +355,10 @@ export default function App() {
     );
   }
 
+  if (stackScreen === 'records') {
+    return <RecordsBrowser onBack={pop} />;
+  }
+
   if (stackScreen === 'reports') {
     return <ReportsScreen onBack={pop} />;
   }
@@ -309,12 +367,12 @@ export default function App() {
     return (
       <RecordExpenseScreen
         onBack={pop}
-        onSave={async (expense) => {
+        onSave={saving(async (expense) => {
           // Reference number (EXP-…) so a journal entry can point to this expense
           const existing = await dataStore.expenses.getAll();
           await dataStore.expenses.add({ ...expense, id: nextDocNumber(existing, 'EXP', 1001) });
           pop();
-        }}
+        })}
       />
     );
   }
@@ -323,7 +381,7 @@ export default function App() {
     return (
       <AddBuyerScreen
         onBack={pop}
-        onSave={async (buyer) => { await dataStore.buyers.add(buyer); pop(); }}
+        onSave={saving(async (buyer) => { await dataStore.buyers.add(buyer); pop(); })}
       />
     );
   }
@@ -332,7 +390,7 @@ export default function App() {
     return (
       <AddSellerScreen
         onBack={pop}
-        onSave={async (seller) => { await dataStore.sellers.add(seller); pop(); }}
+        onSave={saving(async (seller) => { await dataStore.sellers.add(seller); pop(); })}
       />
     );
   }
@@ -341,17 +399,22 @@ export default function App() {
     return (
       <AddTransporterScreen
         onBack={pop}
-        onSave={async (transporter) => { await dataStore.transporters.add(transporter); pop(); }}
+        onSave={saving(async (transporter) => { await dataStore.transporters.add(transporter); pop(); })}
       />
     );
   }
 
   if (stackScreen === 'viewLRs') {
     return (
-      <ViewLRsScreen
+      <ViewLRsScreen onBack={pop} onAddLR={() => push('addLR')} />
+    );
+  }
+
+  if (stackScreen === 'addLR') {
+    return (
+      <AddLRScreen
         onBack={pop}
-        onLRPress={(lr) => console.log('LR tapped', lr)}
-        onAddLR={() => console.log('Add LR tapped')}
+        onSave={saving(async (lr) => { await dataStore.lrs.add(lr); pop(); })}
       />
     );
   }
@@ -360,11 +423,11 @@ export default function App() {
     return (
       <CreateOrderScreen
         onBack={pop}
-        onSave={async (order) => {
+        onSave={saving(async (order) => {
           const existing = await dataStore.orders.getAll();
           await dataStore.orders.add({ ...order, id: nextDocNumber(existing, 'ORD', 5001) });
           pop();
-        }}
+        })}
       />
     );
   }
@@ -424,6 +487,7 @@ export default function App() {
           profile={profile}
           mobile={mobile}
           onLogout={handleLogout}
+          onResetData={handleResetData}
           onTabPress={goToTab}
         />
       )}
@@ -441,3 +505,8 @@ export default function App() {
     </>
   );
 }
+
+const gate = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: '#F5F6FA' },
+  body: { padding: 16, paddingTop: 48 },
+});

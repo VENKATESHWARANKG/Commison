@@ -42,7 +42,7 @@ export function nextDocNumber(records, prefix, start) {
 //   returned = total of returns made against it
 //   paid     = payments applied to it (cash invoices count as fully settled)
 //   balance  = gross - returned - paid
-export function summarizeInvoices(records, payments, journals = []) {
+export function summarizeInvoices(records, payments, journals = [], transfers = []) {
   const returnedByInvoice = {};
   records.filter(isReturn).forEach((r) => {
     if (r.originalInvoice) {
@@ -58,6 +58,15 @@ export function summarizeInvoices(records, payments, journals = []) {
     const bucket = p.direction === 'out' ? paidOutByInvoice : paidInByInvoice;
     (p.invoices || []).forEach((i) => {
       bucket[i.id] = (bucket[i.id] || 0) + (Number(i.amount) || 0);
+    });
+  });
+
+  // A "Transfer Goods Return" entry (kept in the transfers store) sends goods back against one or more
+  // Transfer Goods invoices. It works like a return on each of those invoices.
+  transfers.forEach((tr) => {
+    if (tr.entryType !== 'transfer-return') return;
+    (tr.invoices || []).forEach((i) => {
+      returnedByInvoice[i.id] = (returnedByInvoice[i.id] || 0) + (Number(i.amount) || 0);
     });
   });
 

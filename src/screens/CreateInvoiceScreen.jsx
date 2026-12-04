@@ -1,31 +1,32 @@
-import { useEffect, useMemo, useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  SafeAreaView,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
+  View,
   Text,
   TextInput,
   TouchableOpacity,
-  View,
+  StyleSheet,
+  SafeAreaView,
+  StatusBar,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
 } from 'react-native';
-import { dataStore } from '../app/utils/dataStore';
-import { getSide, isReturn, nextDocNumber, sameName } from '../app/utils/invoiceHelpers';
 import { COLORS } from '../app/utils/theme';
-import { validateAmount, validateRequired } from '../app/utils/validators';
+import { validateRequired, validateAmount } from '../app/utils/validators';
+import { dataStore } from '../app/utils/dataStore';
+import { isReturn, getSide, nextDocNumber, sameName } from '../app/utils/invoiceHelpers';
 import DateField, { formatDate } from '../components/DateField';
 import DropdownField from '../components/DropdownField';
+import RadioGroup from '../components/RadioGroup';
+import TransferEntryForm from '../components/TransferEntryForm';
 import ItemsEditor, {
   createEmptyItem,
-  itemsTax,
   itemsTotal,
-  serializeItems,
+  itemsTax,
   validateItems,
+  serializeItems,
 } from '../components/ItemsEditor';
-import RadioGroup from '../components/RadioGroup';
 
 const INVOICE_TYPE_OPTIONS = [
   { value: 'Sales', label: 'Sales', description: 'Sell goods to a buyer' },
@@ -145,9 +146,10 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
 
   const isReturnType = invoiceType === 'Return';
   const isTransfer = invoiceType === 'Transfer Goods';
-  const isTransferReturn = isReturnType && returnKind === 'transfer'; // goods sent back against a transfer-goods invoice
-  const showTransferParties = isTransfer || isTransferReturn; // seller + buyer instead of a single party
-  const returnLabel = isTransferReturn ? 'Transfer Goods Return' : returnType;
+  const isTransferReturn = isReturnType && returnKind === 'transfer';
+  // Transfer Goods creates its own invoice (seller -> buyer). Only its RETURN is an entry against existing
+  // Transfer Goods invoices, with its own form and no invoice of its own.
+  const isTransferEntry = isTransferReturn;
   const isSalesSide = invoiceType === 'Sales' || (isReturnType && returnType === 'Sales Return');
   const partyLabel = isSalesSide ? 'Buyer' : 'Seller';
   const partyOptions = isSalesSide ? buyerNames : sellerNames;
@@ -181,18 +183,15 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
         .filter(
           (r) =>
             !isReturn(r) &&
-            getSide(r) === (isTransferReturn ? 'transfer' : isSalesSide ? 'sales' : 'purchase') &&
-            (r.withInvoice !== false) === withInvoice &&
-            // a transfer return can be narrowed to the seller and buyer already chosen
-            (!isTransferReturn ||
-              ((!seller.trim() || sameName(r.seller, seller)) && (!buyer.trim() || sameName(r.buyer, buyer))))
+            getSide(r) === (isSalesSide ? 'sales' : 'purchase') &&
+            (r.withInvoice !== false) === withInvoice
         )
         .map((r) => ({
           value: r.id,
           label: r.id,
           description: `${r.party || [r.seller, r.buyer].filter(Boolean).join(' → ') || r.account || ''} · ₹ ${(Number(r.amount) || 0).toLocaleString('en-IN')}`,
         })),
-    [invoiceRecords, isSalesSide, withInvoice, isTransferReturn, seller, buyer]
+    [invoiceRecords, isSalesSide, withInvoice]
   );
 
   // Subtotal / GST / total for each entry
@@ -304,23 +303,15 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
       setWithInvoice(match.withInvoice !== false);
       setTaxKind(match.taxType === 'Taxable' ? 'tax' : 'nontax');
       if (match.supplyType) setSupplyType(match.supplyType);
-      if (isTransferReturn && getSide(match) === 'transfer') {
-        setSeller(match.seller || '');
-        setBuyer(match.buyer || '');
-        clearError('seller');
-        clearError('buyer');
-      }
     }
   };
 
   const validate = () => {
     const next = {};
-    if (showTransferParties) {
+    if (isTransfer) {
       next.seller = validateRequired(seller, 'Seller');
       next.buyer = validateRequired(buyer, 'Buyer');
-      if (!next.seller && !next.buyer && seller.trim().toLowerCase() === buyer.trim().toLowerCase()) {
-        next.buyer = 'Buyer and seller must be different';
-      }
+      if (!next.seller && !next.buyer && sameName(seller, buyer)) next.buyer = 'Buyer and seller must be different';
     } else if (paymentType === 'Credit') {
       next.party = validateRequired(party, partyLabel);
     } else {
@@ -375,13 +366,13 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
       const t = entryTotals[i];
       return {
         id: e.number.trim(),
-        invoiceType: isReturnType ? returnLabel : invoiceType,
-        side: showTransferParties ? 'transfer' : isSalesSide ? 'sales' : 'purchase',
-        paymentType: showTransferParties ? 'Transfer' : paymentType,
-        party: !showTransferParties && paymentType === 'Credit' ? party.trim() : '',
-        account: !showTransferParties && paymentType === 'Cash' ? account : '',
-        seller: showTransferParties ? seller.trim() : '',
-        buyer: showTransferParties ? buyer.trim() : '',
+        invoiceType: isReturnType ? returnType : invoiceType,
+        side: isTransfer ? 'transfer' : isSalesSide ? 'sales' : 'purchase',
+        paymentType: isTransfer ? 'Transfer' : paymentType,
+        party: !isTransfer && paymentType === 'Credit' ? party.trim() : '',
+        account: !isTransfer && paymentType === 'Cash' ? account : '',
+        seller: isTransfer ? seller.trim() : '',
+        buyer: isTransfer ? buyer.trim() : '',
         originalInvoice: isReturnType ? e.originalInvoice.trim() : '',
         withInvoice,
         taxType: isTaxable ? 'Taxable' : 'Non-Taxable',
@@ -405,17 +396,11 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
 
   let saveLabel;
   if (entries.length > 1) saveLabel = `Save ${entries.length} ${isReturnType ? 'Returns' : 'Entries'}`;
-  else if (isReturnType) saveLabel = `Save ${returnLabel}`;
+  else if (isReturnType) saveLabel = `Save ${returnType}`;
   else if (isTransfer) saveLabel = 'Save Transfer Goods';
   else saveLabel = `Save ${invoiceType} ${withInvoice ? 'Invoice' : 'Entry'}`;
 
-  const totalLabel = isReturnType
-    ? 'Return Total'
-    : isTransfer
-      ? 'Transfer Total'
-      : withInvoice
-        ? 'Invoice Total'
-        : 'Total';
+  const totalLabel = isReturnType ? 'Return Total' : isTransfer ? 'Transfer Total' : withInvoice ? 'Invoice Total' : 'Total';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -439,6 +424,8 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
             onSelect={(type) => { setInvoiceType(type); resetPartyFields(); }}
           />
 
+          {!isTransferEntry ? (
+            <>
           {/* With / without invoice */}
           <Text style={[styles.label, styles.labelSpacing]}>Invoice Mode</Text>
           <RadioGroup value={withInvoice} options={MODE_OPTIONS} onChange={changeInvoiceMode} />
@@ -456,6 +443,8 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
               ? 'List each item with its quantity and rate.'
               : 'Enter one lump-sum amount instead of an item breakup (e.g. commission, freight, adjustment).'}
           </Text>
+            </>
+          ) : null}
 
           {isReturnType ? (
             <>
@@ -463,7 +452,7 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
               <RadioGroup value={returnKind} options={RETURN_KINDS} onChange={(v) => { setReturnKind(v); resetPartyFields(); }} />
               <Text style={styles.hintText}>
                 {isTransferReturn
-                  ? 'The buyer sends goods back to the seller, against a transfer-goods invoice. It reduces what the buyer owes you and what you owe the seller.'
+                  ? 'Goods the buyer sent back to the seller, against a Transfer Goods invoice. It reduces what the buyer owes you and what you owe the seller. No new invoice is created.'
                   : 'Goods come back against a sales or purchase invoice.'}
               </Text>
 
@@ -476,6 +465,12 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
             </>
           ) : null}
 
+          {isTransferEntry ? (
+            <TransferEntryForm
+              onSave={onSave}
+            />
+          ) : (
+            <>
           {/* Tax / Non-taxable — only when a real invoice is issued */}
           {withInvoice ? (
             <>
@@ -502,15 +497,11 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
           ) : null}
 
           {/* Parties / payment */}
-          {showTransferParties ? (
+          {isTransfer ? (
             <>
-              <Text style={styles.hintText}>
-                {isTransferReturn
-                  ? 'Goods go back from the buyer to the seller. Choose the original transfer invoice below and the parties fill in.'
-                  : 'Goods go directly from the seller to the buyer. The buyer pays you; you pay the seller.'}
-              </Text>
+              <Text style={styles.hintText}>Goods go directly from the seller to the buyer. The buyer pays you; you pay the seller.</Text>
 
-              <Text style={[styles.label, styles.labelSpacing]}>{isTransferReturn ? 'Seller (receiving the goods back)' : 'From (Seller)'}</Text>
+              <Text style={[styles.label, styles.labelSpacing]}>From (Seller)</Text>
               <DropdownField
                 value={seller}
                 options={sellerNames}
@@ -522,7 +513,7 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
               />
               {errors.seller ? <Text style={styles.errorText}>{errors.seller}</Text> : null}
 
-              <Text style={[styles.label, styles.labelSpacing]}>{isTransferReturn ? 'Buyer (returning the goods)' : 'To (Buyer)'}</Text>
+              <Text style={[styles.label, styles.labelSpacing]}>To (Buyer)</Text>
               <DropdownField
                 value={buyer}
                 options={buyerNames}
@@ -787,6 +778,8 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
           <TouchableOpacity style={styles.saveButton} activeOpacity={0.85} onPress={handleSave}>
             <Text style={styles.saveText}>{saveLabel}</Text>
           </TouchableOpacity>
+            </>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

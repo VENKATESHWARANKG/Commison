@@ -1,0 +1,244 @@
+// New LR (lorry receipt): goods carried by a transporter from the seller straight to the buyer.
+// Saved as a shipment (DIRECT_DELIVERY) with the LR number; see src/lib/db/operations.js.
+import { useEffect, useMemo, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { dataStore } from '../app/utils/dataStore';
+import { getSide, isReturn, nextDocNumber, sameName } from '../app/utils/invoiceHelpers';
+import { COLORS } from '../app/utils/theme';
+import { validateRequired } from '../app/utils/validators';
+import DateField, { formatDate } from '../components/DateField';
+import DropdownField from '../components/DropdownField';
+import RadioGroup from '../components/RadioGroup';
+
+const STATUSES = ['In Transit', 'Delivered'];
+const PAID_BY = [
+  { value: 'COMPANY', label: 'Us' },
+  { value: 'CUSTOMER', label: 'Buyer' },
+  { value: 'SUPPLIER', label: 'Seller' },
+];
+
+export default function AddLRScreen({ onBack, onSave }) {
+  const [typedNumber, setTypedNumber] = useState(null); // null = use the suggested number
+  const [date, setDate] = useState(new Date());
+  const [transporter, setTransporter] = useState('');
+  const [vehicleNumber, setVehicleNumber] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [invoice, setInvoice] = useState('');
+  const [packages, setPackages] = useState('');
+  const [freight, setFreight] = useState('');
+  const [freightPaidBy, setFreightPaidBy] = useState('COMPANY');
+  const [status, setStatus] = useState('In Transit');
+  const [notes, setNotes] = useState('');
+  const [errors, setErrors] = useState({});
+  const [data, setData] = useState({ lrs: [], transporters: [], sellers: [], buyers: [], invoices: [] });
+
+  useEffect(() => {
+    let isMounted = true;
+    (async () => {
+      const [lrs, transporters, sellers, buyers, invoices] = await Promise.all([
+        dataStore.lrs.getAll(),
+        dataStore.transporters.getAll(),
+        dataStore.sellers.getAll(),
+        dataStore.buyers.getAll(),
+        dataStore.invoices.getAll(),
+      ]);
+      if (isMounted) setData({ lrs, transporters, sellers, buyers, invoices });
+    })();
+    return () => { isMounted = false; };
+  }, []);
+
+  // Suggested LR number (LR-5001, LR-5002, ...) unless the person typed their own
+  const suggestedNumber = useMemo(() => nextDocNumber(data.lrs, 'LR', 5001), [data.lrs]);
+  const lrNumber = typedNumber ?? suggestedNumber;
+
+  const vehicles = useMemo(() => {
+    const t = data.transporters.find((x) => sameName(x.name, transporter));
+    return t ? t.vehicles : [];
+  }, [data.transporters, transporter]);
+
+  // Invoices to the chosen buyer (sales or transfer goods), to note which bill the goods travel on
+  const invoiceOptions = useMemo(() => data.invoices
+    .filter((r) => !isReturn(r))
+    .filter((r) => {
+      const side = getSide(r);
+      return (side === 'sales' && sameName(r.party, to)) || (side === 'transfer' && sameName(r.buyer, to));
+    })
+    .map((r) => ({ value: r.id, label: r.id, description: `${r.date} · ₹ ${Number(r.amount).toLocaleString('en-IN')}` })), [data.invoices, to]);
+
+  const clearError = (f) => setErrors((e) => ({ ...e, [f]: '' }));
+
+  const handleSave = () => {
+    const next = {
+      lrNumber: validateRequired(lrNumber, 'LR number') || (data.lrs.some((l) => sameName(l.id, lrNumber)) ? 'This LR number is already used' : ''),
+      from: validateRequired(from, 'From (seller)'),
+      to: validateRequired(to, 'To (buyer)'),
+      freight: freight && Number.isNaN(Number(freight)) ? 'Enter a number' : '',
+    };
+    if (!next.from && !next.to && sameName(from, to)) next.to = 'Seller and buyer must be different';
+    setErrors(next);
+    if (Object.values(next).some(Boolean)) return;
+    if (onSave) {
+      onSave({
+        id: lrNumber.trim().toUpperCase(),
+        date: formatDate(date),
+        transporter: transporter.trim(),
+        vehicleNumber: vehicleNumber.trim().toUpperCase(),
+        from: from.trim(),
+        to: to.trim(),
+        invoice,
+        packages: packages.trim(),
+        freight: Number(freight) || 0,
+        freightPaidBy,
+        status,
+        notes: notes.trim(),
+      });
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={styles.headerRow}>
+          <TouchableOpacity onPress={onBack} style={styles.backButton}>
+            <Text style={styles.backArrow}>←</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>New LR</Text>
+          <View style={styles.backButton} />
+        </View>
+
+        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+          <Text style={styles.label}>LR Number</Text>
+          <View style={[styles.inputRow, errors.lrNumber ? styles.inputRowError : null]}>
+            <TextInput
+              style={styles.input}
+              autoCapitalize="characters"
+              value={lrNumber}
+              onChangeText={(t) => { setTypedNumber(t); clearError('lrNumber'); }}
+              placeholder="e.g. LR-5001"
+              placeholderTextColor={COLORS.lightGray}
+            />
+          </View>
+          {errors.lrNumber ? <Text style={styles.errorText}>{errors.lrNumber}</Text> : null}
+
+          <Text style={[styles.label, styles.labelSpacing]}>Date</Text>
+          <DateField value={date} onChange={setDate} maximumDate={new Date()} />
+
+          <Text style={[styles.label, styles.labelSpacing]}>Transporter (optional)</Text>
+          <DropdownField
+            value={transporter}
+            options={data.transporters.map((t) => t.name)}
+            title="Select Transporter"
+            placeholder={data.transporters.length ? 'Select a transporter' : 'No transporters yet (Menu → Add Transporter)'}
+            onSelect={(v) => { setTransporter(v); setVehicleNumber(''); }}
+          />
+
+          <Text style={[styles.label, styles.labelSpacing]}>Vehicle Number (optional)</Text>
+          <DropdownField
+            value={vehicleNumber}
+            options={vehicles}
+            allowCustom
+            title="Vehicle"
+            placeholder="Select or type a vehicle number"
+            onSelect={setVehicleNumber}
+          />
+
+          <Text style={[styles.label, styles.labelSpacing]}>From (Seller)</Text>
+          <DropdownField
+            value={from}
+            options={data.sellers.map((p) => p.name)}
+            allowCustom
+            title="Select Seller"
+            placeholder="Select or search a seller"
+            error={errors.from}
+            onSelect={(v) => { setFrom(v); clearError('from'); }}
+          />
+          {errors.from ? <Text style={styles.errorText}>{errors.from}</Text> : null}
+
+          <Text style={[styles.label, styles.labelSpacing]}>To (Buyer)</Text>
+          <DropdownField
+            value={to}
+            options={data.buyers.map((p) => p.name)}
+            allowCustom
+            title="Select Buyer"
+            placeholder="Select or search a buyer"
+            error={errors.to}
+            onSelect={(v) => { setTo(v); setInvoice(''); clearError('to'); }}
+          />
+          {errors.to ? <Text style={styles.errorText}>{errors.to}</Text> : null}
+
+          {invoiceOptions.length ? (
+            <>
+              <Text style={[styles.label, styles.labelSpacing]}>Against Invoice (optional)</Text>
+              <DropdownField value={invoice} options={invoiceOptions} title="Invoice" placeholder="Select the invoice" onSelect={setInvoice} />
+            </>
+          ) : null}
+
+          <View style={styles.twoCol}>
+            <View style={styles.col}>
+              <Text style={[styles.label, styles.labelSpacing]}>Packages</Text>
+              <View style={styles.inputRow}>
+                <TextInput style={styles.input} keyboardType="number-pad" value={packages} onChangeText={(t) => setPackages(t.replace(/[^0-9]/g, ''))} placeholder="0" placeholderTextColor={COLORS.lightGray} />
+              </View>
+            </View>
+            <View style={styles.col}>
+              <Text style={[styles.label, styles.labelSpacing]}>Freight (₹)</Text>
+              <View style={[styles.inputRow, errors.freight ? styles.inputRowError : null]}>
+                <TextInput style={styles.input} keyboardType="decimal-pad" value={freight} onChangeText={(t) => { setFreight(t.replace(/[^0-9.]/g, '')); clearError('freight'); }} placeholder="0.00" placeholderTextColor={COLORS.lightGray} />
+              </View>
+            </View>
+          </View>
+          {errors.freight ? <Text style={styles.errorText}>{errors.freight}</Text> : null}
+
+          <Text style={[styles.label, styles.labelSpacing]}>Freight Paid By</Text>
+          <RadioGroup value={freightPaidBy} options={PAID_BY} onChange={setFreightPaidBy} />
+
+          <Text style={[styles.label, styles.labelSpacing]}>Status</Text>
+          <RadioGroup value={status} options={STATUSES} onChange={setStatus} />
+
+          <Text style={[styles.label, styles.labelSpacing]}>Notes (optional)</Text>
+          <View style={[styles.inputRow, styles.textArea]}>
+            <TextInput style={[styles.input, styles.textAreaInput]} value={notes} onChangeText={setNotes} multiline placeholder="Packing, e-way bill, remarks…" placeholderTextColor={COLORS.lightGray} />
+          </View>
+
+          <TouchableOpacity style={styles.saveButton} activeOpacity={0.85} onPress={handleSave}>
+            <Text style={styles.saveText}>Save LR</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: COLORS.white },
+  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  backButton: { width: 36, height: 36, justifyContent: 'center' },
+  backArrow: { fontSize: 22, color: COLORS.navy },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: COLORS.navy },
+  container: { paddingHorizontal: 20, paddingBottom: 32 },
+  label: { fontSize: 13, fontWeight: '600', color: COLORS.navy, marginBottom: 8 },
+  labelSpacing: { marginTop: 16 },
+  inputRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, paddingHorizontal: 14, height: 52 },
+  inputRowError: { borderColor: COLORS.red },
+  input: { flex: 1, fontSize: 15, color: COLORS.navy },
+  textArea: { height: 90, alignItems: 'flex-start', paddingTop: 12 },
+  textAreaInput: { height: '100%', textAlignVertical: 'top' },
+  errorText: { fontSize: 12, color: COLORS.red, marginTop: 6 },
+  twoCol: { flexDirection: 'row', gap: 12 },
+  col: { flex: 1 },
+  saveButton: { backgroundColor: COLORS.navy, paddingVertical: 16, borderRadius: 14, alignItems: 'center', marginTop: 28 },
+  saveText: { color: COLORS.white, fontSize: 16, fontWeight: '600' },
+});

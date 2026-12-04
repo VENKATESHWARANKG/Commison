@@ -40,7 +40,7 @@ function Row({ label, value, last }) {
 }
 
 // profile: { name, mobile, email, businessName, businessType, city, state, categories, role } or null
-export default function ProfileScreen({ profile = null, mobile = '', onLogout, onTabPress }) {
+export default function ProfileScreen({ profile = null, mobile = '', onLogout, onResetData, onTabPress }) {
   const hasProfile = !!profile;
   const name = hasProfile ? profile.name : '';
   const phone = (hasProfile && profile.mobile) || mobile;
@@ -52,6 +52,17 @@ export default function ProfileScreen({ profile = null, mobile = '', onLogout, o
       { text: 'Cancel', style: 'cancel' },
       { text: 'Log out', style: 'destructive', onPress: () => onLogout && onLogout() },
     ]);
+  };
+
+  const confirmReset = () => {
+    Alert.alert(
+      'Reset all data',
+      'This deletes what is saved on this device (your profile, orders, expenses, transporters and LRs) and logs you out. Parties, invoices, payments and returns are in your database and are not deleted. It can\'t be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete everything', style: 'destructive', onPress: () => onResetData && onResetData() },
+      ]
+    );
   };
 
   return (
@@ -102,7 +113,7 @@ export default function ProfileScreen({ profile = null, mobile = '', onLogout, o
           <View style={styles.noteCard}>
             <Text style={styles.noteTitle}>No profile details saved yet</Text>
             <Text style={styles.noteText}>
-              Your name, business and categories appear here once you've signed up on this device.
+              Your name, business and categories appear here once you have signed up on this device.
             </Text>
           </View>
         )}
@@ -110,6 +121,11 @@ export default function ProfileScreen({ profile = null, mobile = '', onLogout, o
         <TouchableOpacity style={styles.logoutButton} activeOpacity={0.8} onPress={confirmLogout}>
           <Text style={styles.logoutText}>Log out</Text>
         </TouchableOpacity>
+
+        <TouchableOpacity style={styles.resetButton} activeOpacity={0.8} onPress={confirmReset}>
+          <Text style={styles.resetText}>Reset all data</Text>
+        </TouchableOpacity>
+        <Text style={styles.resetHint}>Clears data kept on this device. Database records stay.</Text>
       </ScrollView>
 
       <BottomTabBar activeTab="profile" onTabPress={onTabPress} />
@@ -179,4 +195,13 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   logoutText: { fontSize: 15, fontWeight: '700', color: COLORS.red },
+  resetButton: {
+    backgroundColor: COLORS.red,
+    borderRadius: 14,
+    paddingVertical: 15,
+    alignItems: 'center',
+    marginTop: 12,
+  },
+  resetText: { fontSize: 15, fontWeight: '700', color: COLORS.white },
+  resetHint: { fontSize: 12, color: COLORS.gray, textAlign: 'center', marginTop: 8 },
 });

@@ -24,6 +24,10 @@ const SECTIONS = [
       { key: 'viewLRs', label: "View LR's", emoji: '📋' },
     ],
   },
+  {
+    title: 'Database',
+    items: [{ key: 'records', label: 'All Records', emoji: '🗄️' }],
+  },
 ];
 
 const initialOf = (name) => (name || '').trim().charAt(0).toUpperCase() || '👤';
