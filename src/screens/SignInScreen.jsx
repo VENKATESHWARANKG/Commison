@@ -22,9 +22,13 @@ const COLORS = {
   bg: '#FFFFFF',
 };
 
-export default function SignInScreen({ navigation = null, onBack, onSendOtp, onGoogleSignIn, onSignUp }) {
-  const [mobile, setMobile] = useState('');
-  const [error, setError] = useState('');
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export default function SignInScreen({ navigation = null, onBack, onLogin, onGoogleSignIn, onSignUp }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [errors, setErrors] = useState({ email: '', password: '', form: '' });
   const [busy, setBusy] = useState(false);
 
   const handleBack = () => {
@@ -32,26 +36,30 @@ export default function SignInScreen({ navigation = null, onBack, onSendOtp, onG
     if (navigation) navigation.goBack();
   };
 
-  const handleMobileChange = (text) => {
-    // Strip anything that isn't a digit as the user types
-    const digitsOnly = text.replace(/[^0-9]/g, '');
-    setMobile(digitsOnly);
-    if (error) setError('');
+  const handleEmailChange = (text) => {
+    setEmail(text);
+    if (errors.email || errors.form) setErrors((e) => ({ ...e, email: '', form: '' }));
   };
 
-  const handleSendOtp = async () => {
+  const handlePasswordChange = (text) => {
+    setPassword(text);
+    if (errors.password || errors.form) setErrors((e) => ({ ...e, password: '', form: '' }));
+  };
+
+  const handleLogin = async () => {
     if (busy) return;
-    if (!/^[0-9]{10}$/.test(mobile)) {
-      setError('Enter 10 digit mobile number');
-      return;
-    }
-    setError('');
-    if (!onSendOtp) return;
+    const next = { email: '', password: '', form: '' };
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) next.email = 'Email address is required';
+    else if (!EMAIL_REGEX.test(trimmedEmail)) next.email = 'Enter a valid email address';
+    if (!password) next.password = 'Password is required';
+    setErrors(next);
+    if (next.email || next.password || !onLogin) return;
     setBusy(true);
     try {
-      await onSendOtp(mobile);
+      await onLogin(trimmedEmail, password);
     } catch (e) {
-      setError(e.message || String(e));
+      setErrors((prev) => ({ ...prev, form: e.message || String(e) }));
     } finally {
       setBusy(false);
     }
@@ -63,7 +71,6 @@ export default function SignInScreen({ navigation = null, onBack, onSendOtp, onG
 
   const handleSignUp = () => {
     if (onSignUp) onSignUp();
-    // navigation?.navigate('SignUp');
   };
 
   return (
@@ -83,34 +90,55 @@ export default function SignInScreen({ navigation = null, onBack, onSendOtp, onG
           <Text style={styles.title}>Welcome Back! 👋</Text>
           <Text style={styles.subtitle}>Login to your account</Text>
 
-          {/* Mobile number input */}
-          <Text style={styles.label}>Mobile Number</Text>
-          <View style={[styles.inputRow, error ? styles.inputRowError : null]}>
-            <View style={styles.countryCode}>
-              <Text style={styles.countryCodeText}>+91</Text>
-              <Text style={styles.chevron}>⌄</Text>
-            </View>
-            <View style={styles.divider} />
+          {/* Email */}
+          <Text style={styles.label}>Email Address</Text>
+          <View style={[styles.inputRow, errors.email ? styles.inputRowError : null]}>
+            <Text style={styles.iconText}>✉️</Text>
             <TextInput
               style={styles.input}
-              placeholder="Enter mobile number"
+              placeholder="Enter email address"
               placeholderTextColor={COLORS.lightGray}
-              keyboardType="number-pad"
-              maxLength={10}
-              value={mobile}
-              onChangeText={handleMobileChange}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoComplete="email"
+              textContentType="username"
+              value={email}
+              onChangeText={handleEmailChange}
             />
           </View>
-          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          {errors.email ? <Text style={styles.errorText}>{errors.email}</Text> : <View style={styles.fieldGap} />}
 
-          {/* Send OTP button */}
+          {/* Password */}
+          <Text style={styles.label}>Password</Text>
+          <View style={[styles.inputRow, errors.password ? styles.inputRowError : null]}>
+            <Text style={styles.iconText}>🔒</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Enter password"
+              placeholderTextColor={COLORS.lightGray}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoComplete="current-password"
+              textContentType="password"
+              value={password}
+              onChangeText={handlePasswordChange}
+              onSubmitEditing={handleLogin}
+            />
+            <TouchableOpacity onPress={() => setShowPassword((v) => !v)} hitSlop={8}>
+              <Text style={styles.showText}>{showPassword ? 'Hide' : 'Show'}</Text>
+            </TouchableOpacity>
+          </View>
+          {errors.password ? <Text style={styles.errorText}>{errors.password}</Text> : <View style={styles.fieldGap} />}
+          {errors.form ? <Text style={styles.errorText}>{errors.form}</Text> : null}
+
+          {/* Login button */}
           <TouchableOpacity
-            style={styles.sendOtpButton}
+            style={styles.loginButton}
             activeOpacity={0.85}
-            onPress={handleSendOtp}
+            onPress={handleLogin}
             disabled={busy}
           >
-            {busy ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.sendOtpText}>Send OTP</Text>}
+            {busy ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.loginText}>Login</Text>}
           </TouchableOpacity>
 
           {/* OR divider */}
@@ -195,44 +223,37 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 12,
     color: '#DC2626',
-    marginBottom: 18,
+    marginBottom: 14,
+  },
+  fieldGap: {
+    height: 14,
+  },
+  iconText: {
+    fontSize: 16,
+    marginRight: 10,
+  },
+  showText: {
+    fontSize: 13,
+    color: COLORS.blue,
+    fontWeight: '600',
+    marginLeft: 8,
   },
   inputRowError: {
     borderColor: '#DC2626',
-  },
-  countryCode: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  countryCodeText: {
-    fontSize: 15,
-    color: COLORS.navy,
-    fontWeight: '600',
-  },
-  chevron: {
-    fontSize: 14,
-    color: COLORS.gray,
-    marginLeft: 4,
-  },
-  divider: {
-    width: 1,
-    height: '60%',
-    backgroundColor: COLORS.border,
-    marginHorizontal: 12,
   },
   input: {
     flex: 1,
     fontSize: 15,
     color: COLORS.navy,
   },
-  sendOtpButton: {
+  loginButton: {
     backgroundColor: COLORS.navy,
     paddingVertical: 16,
     borderRadius: 14,
     alignItems: 'center',
     marginBottom: 24,
   },
-  sendOtpText: {
+  loginText: {
     color: COLORS.white,
     fontSize: 16,
     fontWeight: '600',

@@ -328,7 +328,7 @@ export default function RecordsBrowser({ onBack }) {
   } else if (checking) {
     content = <ActivityIndicator style={{ marginTop: 32 }} color={COLORS.navy} />;
   } else if (!session) {
-    // Normally unreachable: the app sends people to the mobile OTP login as soon as the session ends
+    // Normally unreachable: the app sends people back to the email + password login as soon as the session ends
     content = <View style={styles.pad}><Text style={styles.signedOut}>Signed out. Log in again with your mobile number.</Text></View>;
   } else if (view.name === 'tables') {
     content = <TableList onOpen={(table) => setView({ name: 'rows', table })} />;

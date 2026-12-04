@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, SafeAreaView, StyleSheet, View } from 'react-native';
 import { DbNotConfigured } from '../components/DbNotConfigured';
 import { resetWorkspaceCache } from '../lib/db/index.js';
-import { sendPhoneOtp, verifyPhoneOtp } from '../lib/phoneAuth';
+import { signInWithPassword, signUpWithPassword } from '../lib/auth';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 // Onboarding flow
@@ -10,7 +10,6 @@ import BusinessDetailsScreen from '../screens/BusinessDetailsScreen';
 import CategoryRoleScreen from '../screens/CategoryRoleScreen';
 import CreateAccountScreen from '../screens/CreateAccountScreen';
 import LoginScreen from '../screens/LoginScreen';
-import OtpScreen from '../screens/OtpScreen';
 import SetupCompleteScreen from '../screens/SetupCompleteScreen';
 import SignInScreen from '../screens/SignInScreen';
 
@@ -43,11 +42,10 @@ import RecordsBrowser from '../screens/records/RecordsBrowser';
 
 export default function App() {
   // ---- Onboarding state ----
-  // 'welcome' | 'signin' | 'otp' | 'createAccount' | 'businessDetails' | 'categoryRole' | 'setupComplete' | 'app'
+  // 'welcome' | 'signin' | 'createAccount' | 'businessDetails' | 'categoryRole' | 'setupComplete' | 'app'
   const [screen, setScreen] = useState('welcome');
   const [history, setHistory] = useState([]);
   const [mobile, setMobile] = useState('');
-  const [afterOtp, setAfterOtp] = useState('app'); // where a verified OTP leads: 'app' (log in) or 'businessDetails' (sign up)
   const [userName, setUserName] = useState('');
   const [profile, setProfile] = useState(null); // { name, mobile, email, businessName, businessType, city, state, categories, role }
 
@@ -89,16 +87,23 @@ export default function App() {
     setScreen(next);
   };
 
-  // The profile from onboarding is kept on the device; use it if it belongs to this mobile number
-  // (number given as 10 digits, or as Supabase stores it, e.g. 919876543210)
-  const loadStoredProfile = async (number) => {
+  // The profile from onboarding is kept on the device; use it if it belongs to the logged-in user
+  // (matched by email). Otherwise fall back to the name and mobile saved with the account at sign-up.
+  const loadStoredProfile = async (user) => {
+    const email = (user?.email || '').toLowerCase();
+    const meta = user?.user_metadata || {};
     const stored = await dataStore.profile.get();
-    const last10 = (number || '').replace(/\D/g, '').slice(-10);
-    if (stored && (!stored.mobile || stored.mobile === last10)) {
+    if (stored && (!stored.email || stored.email.toLowerCase() === email)) {
       setProfile(stored);
       setUserName((stored.name || '').split(' ')[0]);
+      if (stored.mobile) setMobile(stored.mobile);
+      return;
     }
-    if (last10) setMobile(last10);
+    if (meta.full_name) {
+      setProfile({ name: meta.full_name, mobile: meta.mobile || '', email: user.email });
+      setUserName(meta.full_name.split(' ')[0]);
+    }
+    if (meta.mobile) setMobile(meta.mobile);
   };
 
   // ---- Main app navigation helpers ----
@@ -133,9 +138,9 @@ export default function App() {
     if (!supabase) return undefined;
     supabase.auth.getSession().then(async ({ data }) => {
       setDbSession(data.session);
-      // Still logged in from last time: go straight to the app instead of asking for an OTP again
+      // Still logged in from last time (saved JWT still valid or refreshed): go straight to the app
       if (data.session) {
-        await loadStoredProfile(data.session.user.phone);
+        await loadStoredProfile(data.session.user);
         setScreen((s) => (s === 'welcome' ? 'app' : s));
       }
       setDbChecked(true);
@@ -208,34 +213,14 @@ export default function App() {
     return (
       <SignInScreen
         onBack={goBack}
-        onSendOtp={async (mobileNumber) => {
-          await sendPhoneOtp(mobileNumber); // errors show on the sign-in screen
-          setMobile(mobileNumber);
-          setAfterOtp('app');
-          go('otp');
+        onLogin={async (email, password) => {
+          const session = await signInWithPassword(email, password); // errors show on the sign-in screen
+          setDbSession(session);
+          await loadStoredProfile(session.user);
+          resetTo('app');
         }}
         onGoogleSignIn={() => console.log('Google sign-in tapped')}
         onSignUp={() => go('createAccount')}
-      />
-    );
-  }
-
-  if (screen === 'otp') {
-    return (
-      <OtpScreen
-        mobile={mobile}
-        onBack={goBack}
-        onVerify={async (code) => {
-          const session = await verifyPhoneOtp(mobile, code); // a wrong code throws and shows on the OTP screen
-          setDbSession(session);
-          if (afterOtp === 'businessDetails') {
-            go('businessDetails'); // signing up: continue onboarding
-            return;
-          }
-          await loadStoredProfile(mobile);
-          resetTo('app');
-        }}
-        onResend={() => sendPhoneOtp(mobile)}
       />
     );
   }
@@ -245,12 +230,19 @@ export default function App() {
       <CreateAccountScreen
         onBack={goBack}
         onContinue={async (details) => {
-          await sendPhoneOtp(details.mobile); // the number is confirmed by OTP before setup continues
+          const session = await signUpWithPassword(details); // errors show on the create-account screen
+          if (!session) {
+            // "Confirm email" is on in Supabase: no JWT until the emailed link is opened
+            Alert.alert('Confirm your email', `We sent a link to ${details.email}. Open it, then log in.`);
+            setHistory(['welcome']);
+            setScreen('signin');
+            return;
+          }
+          setDbSession(session);
           setUserName(details.name.split(' ')[0]);
           setProfile((p) => ({ ...p, name: details.name, mobile: details.mobile, email: details.email }));
           setMobile(details.mobile);
-          setAfterOtp('businessDetails');
-          go('otp');
+          go('businessDetails');
         }}
         onLoginPress={() => resetTo('welcome')}
       />

@@ -28,12 +28,16 @@ const COLORS = {
 const NAME_REGEX = /^[A-Za-z\u00C0-\u024F]+(?:[ ][A-Za-z\u00C0-\u024F]+)*$/;
 const MOBILE_REGEX = /^[0-9]{10}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD = 6; // Supabase's default minimum
 
 export default function CreateAccountScreen({ navigation = null, onBack, onContinue, onLoginPress }) {
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
-  const [errors, setErrors] = useState({ name: '', mobile: '', email: '' });
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [errors, setErrors] = useState({ name: '', mobile: '', email: '', password: '', confirmPassword: '', form: '' });
   const [busy, setBusy] = useState(false);
 
   const handleBack = () => {
@@ -57,8 +61,18 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
     if (errors.email) setErrors((e) => ({ ...e, email: '' }));
   };
 
+  const handlePasswordChange = (text) => {
+    setPassword(text);
+    if (errors.password) setErrors((e) => ({ ...e, password: '' }));
+  };
+
+  const handleConfirmChange = (text) => {
+    setConfirmPassword(text);
+    if (errors.confirmPassword) setErrors((e) => ({ ...e, confirmPassword: '' }));
+  };
+
   const validate = () => {
-    const next = { name: '', mobile: '', email: '' };
+    const next = { name: '', mobile: '', email: '', password: '', confirmPassword: '', form: '' };
 
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -80,18 +94,30 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
       next.email = 'Enter a valid email address';
     }
 
+    if (!password) {
+      next.password = 'Password is required';
+    } else if (password.length < MIN_PASSWORD) {
+      next.password = `Password must be at least ${MIN_PASSWORD} characters`;
+    }
+
+    if (!confirmPassword) {
+      next.confirmPassword = 'Re-enter your password';
+    } else if (confirmPassword !== password) {
+      next.confirmPassword = 'Passwords do not match';
+    }
+
     setErrors(next);
-    return !next.name && !next.mobile && !next.email;
+    return !next.name && !next.mobile && !next.email && !next.password && !next.confirmPassword;
   };
 
-  // Continue sends an OTP to the mobile number, so wait for it and show any error under that field
+  // Continue creates the account, so wait for it and show any error above the button
   const handleContinue = async () => {
     if (busy || !validate() || !onContinue) return;
     setBusy(true);
     try {
-      await onContinue({ name: name.trim(), mobile, email: email.trim() });
+      await onContinue({ name: name.trim(), mobile, email: email.trim(), password });
     } catch (e) {
-      setErrors((prev) => ({ ...prev, mobile: e.message || String(e) }));
+      setErrors((prev) => ({ ...prev, form: e.message || String(e) }));
     } finally {
       setBusy(false);
     }
@@ -173,6 +199,46 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
           </View>
           {errors.email ? <Text style={styles.errorText}>{errors.email}</Text> : null}
 
+          {/* Password */}
+          <Text style={[styles.label, styles.labelSpacing]}>Password</Text>
+          <View style={[styles.inputRow, errors.password ? styles.inputRowError : null]}>
+            <Text style={styles.iconText}>🔒</Text>
+            <TextInput
+              style={styles.input}
+              placeholder={`At least ${MIN_PASSWORD} characters`}
+              placeholderTextColor={COLORS.lightGray}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoComplete="new-password"
+              textContentType="newPassword"
+              value={password}
+              onChangeText={handlePasswordChange}
+            />
+            <TouchableOpacity onPress={() => setShowPassword((v) => !v)} hitSlop={8}>
+              <Text style={styles.showText}>{showPassword ? 'Hide' : 'Show'}</Text>
+            </TouchableOpacity>
+          </View>
+          {errors.password ? <Text style={styles.errorText}>{errors.password}</Text> : null}
+
+          {/* Confirm Password */}
+          <Text style={[styles.label, styles.labelSpacing]}>Confirm Password</Text>
+          <View style={[styles.inputRow, errors.confirmPassword ? styles.inputRowError : null]}>
+            <Text style={styles.iconText}>🔒</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Re-enter password"
+              placeholderTextColor={COLORS.lightGray}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoComplete="new-password"
+              textContentType="newPassword"
+              value={confirmPassword}
+              onChangeText={handleConfirmChange}
+            />
+          </View>
+          {errors.confirmPassword ? <Text style={styles.errorText}>{errors.confirmPassword}</Text> : null}
+          {errors.form ? <Text style={styles.errorText}>{errors.form}</Text> : null}
+
           {/* Continue button */}
           <TouchableOpacity
             style={styles.continueButton}
@@ -252,6 +318,12 @@ const styles = StyleSheet.create({
   iconText: {
     fontSize: 16,
     marginRight: 10,
+  },
+  showText: {
+    fontSize: 13,
+    color: COLORS.blue,
+    fontWeight: '600',
+    marginLeft: 8,
   },
   countryCode: {
     flexDirection: 'row',

@@ -1,4 +1,4 @@
-// Shown when the Supabase URL / key are missing. Login itself is mobile number + OTP (src/lib/phoneAuth.js).
+// Shown when the Supabase URL / key are missing. Login itself is email + password (src/lib/auth.js).
 import { StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../app/utils/theme';
 
