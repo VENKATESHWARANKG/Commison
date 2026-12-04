@@ -6,10 +6,6 @@ import { supabase } from '../../lib/supabase';
 // Business records (parties, ledgers, invoices, returns, payments, settlements) live in the Supabase database
 // (src/lib/db), and so do orders, expenses, transporters and LRs. Only the signed-up profile stays on this device.
 remote.setClient(supabase);
-remote.setProfileLoader(async () => {
-  const raw = await AsyncStorage.getItem('data:profile');
-  return raw ? JSON.parse(raw) : null;
-});
 
 // Screens load lists without a try/catch; show the problem once and give them an empty list instead of hanging
 let lastAlert = 0;

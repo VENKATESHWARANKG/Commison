@@ -7,6 +7,7 @@ import {
   SafeAreaView,
   StatusBar,
   ScrollView,
+  ActivityIndicator,
 } from 'react-native';
 
 const COLORS = {
@@ -36,6 +37,8 @@ export default function CategoryRoleScreen({ navigation = null, onBack, onFinish
   const [selectedCategories, setSelectedCategories] = useState(['agriculture']);
   const [role, setRole] = useState('Owner');
   const [errors, setErrors] = useState({ categories: '', role: '' });
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const handleBack = () => {
     if (onBack) return onBack();
@@ -62,10 +65,18 @@ export default function CategoryRoleScreen({ navigation = null, onBack, onFinish
     return !next.categories && !next.role;
   };
 
-  const handleFinishSetup = () => {
-    if (!validate()) return;
-    if (onFinishSetup) onFinishSetup({ categories: selectedCategories, role });
-    // navigation?.navigate('Home');
+  // Finishing creates the company in the database, so wait for it and show any error above the button
+  const handleFinishSetup = async () => {
+    if (busy || !validate() || !onFinishSetup) return;
+    setSaveError('');
+    setBusy(true);
+    try {
+      await onFinishSetup({ categories: selectedCategories, role });
+    } catch (e) {
+      setSaveError(e.message || String(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -125,12 +136,14 @@ export default function CategoryRoleScreen({ navigation = null, onBack, onFinish
         {errors.role ? <Text style={styles.errorText}>{errors.role}</Text> : null}
 
         {/* Finish Setup button */}
+        {saveError ? <Text style={styles.errorText}>{saveError}</Text> : null}
         <TouchableOpacity
           style={styles.finishButton}
           activeOpacity={0.85}
           onPress={handleFinishSetup}
+          disabled={busy}
         >
-          <Text style={styles.finishText}>Finish Setup</Text>
+          {busy ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.finishText}>Finish Setup</Text>}
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>

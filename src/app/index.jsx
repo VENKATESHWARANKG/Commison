@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, SafeAreaView, StyleSheet, View } from 'react-native';
 import { DbNotConfigured } from '../components/DbNotConfigured';
-import { resetWorkspaceCache } from '../lib/db/index.js';
+import { createCompany, myCompany, resetWorkspaceCache } from '../lib/db/index.js';
 import { signInWithPassword, signUpWithPassword } from '../lib/auth';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
@@ -47,7 +47,8 @@ export default function App() {
   const [history, setHistory] = useState([]);
   const [mobile, setMobile] = useState('');
   const [userName, setUserName] = useState('');
-  const [profile, setProfile] = useState(null); // { name, mobile, email, businessName, businessType, city, state, categories, role }
+  const [profile, setProfile] = useState(null); // { name, mobile, email, businessName, businessType, city, state, address, gstin, pan, categories, role }
+  const [loginEmail, setLoginEmail] = useState(''); // prefills the business email during setup
 
   // ---- Main app state ----
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'invoices' | 'parties' | 'payments' | 'profile'
@@ -87,23 +88,43 @@ export default function App() {
     setScreen(next);
   };
 
-  // The profile from onboarding is kept on the device; use it if it belongs to the logged-in user
-  // (matched by email). Otherwise fall back to the name and mobile saved with the account at sign-up.
-  const loadStoredProfile = async (user) => {
-    const email = (user?.email || '').toLowerCase();
-    const meta = user?.user_metadata || {};
+  // The profile shown in the app comes from the user's company in the database
+  // (role and categories chosen during setup are also kept on this device)
+  const applyCompany = async (company) => {
     const stored = await dataStore.profile.get();
-    if (stored && (!stored.email || stored.email.toLowerCase() === email)) {
-      setProfile(stored);
-      setUserName((stored.name || '').split(' ')[0]);
-      if (stored.mobile) setMobile(stored.mobile);
-      return;
+    const local = stored && stored.companyId === company.company_id ? stored : {};
+    const next = {
+      companyId: company.company_id,
+      name: company.contact_name || '',
+      mobile: company.phone || '',
+      email: company.email || '',
+      businessName: company.company_name,
+      businessType: company.business_type || '',
+      city: company.city || '',
+      state: company.state || '',
+      address: company.address_line1 || '',
+      gstin: company.tax_number || '',
+      pan: company.pan_number || '',
+      categories: company.business_categories || local.categories || [],
+      role: local.role || '',
+    };
+    setProfile(next);
+    setUserName((next.name || '').split(' ')[0]);
+    setMobile(next.mobile);
+  };
+
+  // After logging in (or opening the app while still logged in): straight to the app if the user's company
+  // exists, otherwise to company setup. Database records can only be saved once the company exists.
+  const enterAfterLogin = async (user) => {
+    setLoginEmail(user?.email || '');
+    const company = await myCompany();
+    if (company) {
+      await applyCompany(company);
+      resetTo('app');
+    } else {
+      setProfile(null);
+      resetTo('businessDetails');
     }
-    if (meta.full_name) {
-      setProfile({ name: meta.full_name, mobile: meta.mobile || '', email: user.email });
-      setUserName(meta.full_name.split(' ')[0]);
-    }
-    if (meta.mobile) setMobile(meta.mobile);
   };
 
   // ---- Main app navigation helpers ----
@@ -122,6 +143,7 @@ export default function App() {
     setProfile(null);
     setUserName('');
     setMobile('');
+    setLoginEmail('');
     setMenuVisible(false);
     setStack([]);
     setActiveTab('home');
@@ -138,10 +160,14 @@ export default function App() {
     if (!supabase) return undefined;
     supabase.auth.getSession().then(async ({ data }) => {
       setDbSession(data.session);
-      // Still logged in from last time (saved JWT still valid or refreshed): go straight to the app
+      // Still logged in from last time (saved JWT still valid or refreshed): skip the login screens
       if (data.session) {
-        await loadStoredProfile(data.session.user);
-        setScreen((s) => (s === 'welcome' ? 'app' : s));
+        try {
+          await enterAfterLogin(data.session.user);
+        } catch (e) {
+          console.error('could not load the company', e);
+          Alert.alert('Could not load your company', e.message || String(e));
+        }
       }
       setDbChecked(true);
     });
@@ -206,7 +232,7 @@ export default function App() {
   }
 
   if (screen === 'welcome') {
-    return <LoginScreen onLoginPress={() => go('signin')} />;
+    return <LoginScreen onLoginPress={() => go('signin')} onCreateAccountPress={() => go('createAccount')} />;
   }
 
   if (screen === 'signin') {
@@ -216,8 +242,7 @@ export default function App() {
         onLogin={async (email, password) => {
           const session = await signInWithPassword(email, password); // errors show on the sign-in screen
           setDbSession(session);
-          await loadStoredProfile(session.user);
-          resetTo('app');
+          await enterAfterLogin(session.user);
         }}
         onGoogleSignIn={() => console.log('Google sign-in tapped')}
         onSignUp={() => go('createAccount')}
@@ -239,12 +264,13 @@ export default function App() {
             return;
           }
           setDbSession(session);
-          setUserName(details.name.split(' ')[0]);
-          setProfile((p) => ({ ...p, name: details.name, mobile: details.mobile, email: details.email }));
-          setMobile(details.mobile);
-          go('businessDetails');
+          setLoginEmail(details.email);
+          resetTo('businessDetails'); // a new login has no company yet: set it up next
         }}
-        onLoginPress={() => resetTo('welcome')}
+        onLoginPress={() => {
+          setHistory(['welcome']);
+          setScreen('signin');
+        }}
       />
     );
   }
@@ -252,10 +278,10 @@ export default function App() {
   if (screen === 'businessDetails') {
     return (
       <BusinessDetailsScreen
-        onBack={goBack}
+        initialEmail={(profile && profile.email) || loginEmail}
+        onBack={handleLogout} // leaving setup logs out; logging in again comes back here
         onContinue={(details) => {
-          console.log('Business details', details);
-          setProfile((p) => ({ ...p, ...details }));
+          setProfile((p) => ({ ...p, ...details, name: details.contactName }));
           go('categoryRole');
         }}
       />
@@ -267,10 +293,10 @@ export default function App() {
       <CategoryRoleScreen
         onBack={goBack}
         onFinishSetup={async (data) => {
-          console.log('Setup finished', data);
-          const complete = { ...profile, categories: data.categories, role: data.role };
-          setProfile(complete);
-          await dataStore.profile.set(complete); // kept on this device so it's there next time
+          // Creates the company, head-office branch and this login's membership (errors show on the screen)
+          const company = await createCompany({ ...profile, categories: data.categories, role: data.role });
+          await dataStore.profile.set({ companyId: company.company_id, categories: data.categories, role: data.role });
+          await applyCompany(company);
           go('setupComplete');
         }}
       />

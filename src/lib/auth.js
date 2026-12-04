@@ -24,15 +24,12 @@ function requireClient() {
   if (!isSupabaseConfigured) throw new Error('Database not connected. Fill in .env.local and restart the dev server.');
 }
 
-// Creates the account. Name and mobile are kept in the user's metadata (inside the JWT as user_metadata).
+// Creates the login: email and password only. Business, contact and tax details are entered next and saved
+// with the company (see createCompany in src/lib/db/core.js).
 // Returns the session, or null when Supabase still wants the email confirmed.
-export async function signUpWithPassword({ name, mobile, email, password }) {
+export async function signUpWithPassword({ email, password }) {
   requireClient();
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: { data: { full_name: name, mobile } },
-  });
+  const { data, error } = await supabase.auth.signUp({ email, password });
   if (error) throw new Error(friendly(error));
   // With "Confirm email" on, an address that is already registered comes back with no identities instead of an error
   if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {

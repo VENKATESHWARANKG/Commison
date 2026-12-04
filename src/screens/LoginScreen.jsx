@@ -20,15 +20,15 @@ const COLORS = {
   bg: '#F5F6FA',
 };
 
-export default function LoginScreen({ navigation = null, onLoginPress }) {
+export default function LoginScreen({ navigation = null, onLoginPress, onCreateAccountPress }) {
   const handleLogin = () => {
-  if (onLoginPress) return onLoginPress();
-  if (navigation) navigation.navigate('SignIn');
-};
-
-  const handleCreateAccount = () => {
     if (onLoginPress) return onLoginPress();
     if (navigation) navigation.navigate('SignIn');
+  };
+
+  const handleCreateAccount = () => {
+    if (onCreateAccountPress) return onCreateAccountPress();
+    if (navigation) navigation.navigate('CreateAccount');
   };
 
   const handleTermsPress = () => {

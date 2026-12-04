@@ -24,36 +24,20 @@ const COLORS = {
   error: '#DC2626',
 };
 
-// Letters (incl. accented) and spaces only — no digits or special characters
-const NAME_REGEX = /^[A-Za-z\u00C0-\u024F]+(?:[ ][A-Za-z\u00C0-\u024F]+)*$/;
-const MOBILE_REGEX = /^[0-9]{10}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 6; // Supabase's default minimum
 
 export default function CreateAccountScreen({ navigation = null, onBack, onContinue, onLoginPress }) {
-  const [name, setName] = useState('');
-  const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [errors, setErrors] = useState({ name: '', mobile: '', email: '', password: '', confirmPassword: '', form: '' });
+  const [errors, setErrors] = useState({ email: '', password: '', confirmPassword: '', form: '' });
   const [busy, setBusy] = useState(false);
 
   const handleBack = () => {
     if (onBack) return onBack();
     if (navigation) navigation.goBack();
-  };
-
-  const handleNameChange = (text) => {
-    setName(text);
-    if (errors.name) setErrors((e) => ({ ...e, name: '' }));
-  };
-
-  const handleMobileChange = (text) => {
-    const digitsOnly = text.replace(/[^0-9]/g, '');
-    setMobile(digitsOnly);
-    if (errors.mobile) setErrors((e) => ({ ...e, mobile: '' }));
   };
 
   const handleEmailChange = (text) => {
@@ -72,20 +56,7 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
   };
 
   const validate = () => {
-    const next = { name: '', mobile: '', email: '', password: '', confirmPassword: '', form: '' };
-
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      next.name = 'Full name is required';
-    } else if (!NAME_REGEX.test(trimmedName)) {
-      next.name = 'Name should not contain numbers or special characters';
-    }
-
-    if (!mobile) {
-      next.mobile = 'Mobile number is required';
-    } else if (!MOBILE_REGEX.test(mobile)) {
-      next.mobile = 'Enter 10 digit mobile number';
-    }
+    const next = { email: '', password: '', confirmPassword: '', form: '' };
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
@@ -107,7 +78,7 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
     }
 
     setErrors(next);
-    return !next.name && !next.mobile && !next.email && !next.password && !next.confirmPassword;
+    return !next.email && !next.password && !next.confirmPassword;
   };
 
   // Continue creates the account, so wait for it and show any error above the button
@@ -115,7 +86,7 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
     if (busy || !validate() || !onContinue) return;
     setBusy(true);
     try {
-      await onContinue({ name: name.trim(), mobile, email: email.trim(), password });
+      await onContinue({ email: email.trim(), password });
     } catch (e) {
       setErrors((prev) => ({ ...prev, form: e.message || String(e) }));
     } finally {
@@ -146,45 +117,10 @@ export default function CreateAccountScreen({ navigation = null, onBack, onConti
 
           {/* Heading */}
           <Text style={styles.title}>Create your account</Text>
-          <Text style={styles.subtitle}>Let's get started with your details.</Text>
-
-          {/* Full Name */}
-          <Text style={styles.label}>Full Name</Text>
-          <View style={[styles.inputRow, errors.name ? styles.inputRowError : null]}>
-            <Text style={styles.iconText}>👤</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Enter your full name"
-              placeholderTextColor={COLORS.lightGray}
-              value={name}
-              onChangeText={handleNameChange}
-              autoCapitalize="words"
-            />
-          </View>
-          {errors.name ? <Text style={styles.errorText}>{errors.name}</Text> : null}
-
-          {/* Mobile Number */}
-          <Text style={[styles.label, styles.labelSpacing]}>Mobile Number</Text>
-          <View style={[styles.inputRow, errors.mobile ? styles.inputRowError : null]}>
-            <View style={styles.countryCode}>
-              <Text style={styles.countryCodeText}>+91</Text>
-              <Text style={styles.chevron}>⌄</Text>
-            </View>
-            <View style={styles.divider} />
-            <TextInput
-              style={styles.input}
-              placeholder="Enter mobile number"
-              placeholderTextColor={COLORS.lightGray}
-              keyboardType="number-pad"
-              maxLength={10}
-              value={mobile}
-              onChangeText={handleMobileChange}
-            />
-          </View>
-          {errors.mobile ? <Text style={styles.errorText}>{errors.mobile}</Text> : null}
+          <Text style={styles.subtitle}>Sign up with your email and a password. Business details come next.</Text>
 
           {/* Email Address */}
-          <Text style={[styles.label, styles.labelSpacing]}>Email Address</Text>
+          <Text style={styles.label}>Email Address</Text>
           <View style={[styles.inputRow, errors.email ? styles.inputRowError : null]}>
             <Text style={styles.iconText}>✉️</Text>
             <TextInput
@@ -324,26 +260,6 @@ const styles = StyleSheet.create({
     color: COLORS.blue,
     fontWeight: '600',
     marginLeft: 8,
-  },
-  countryCode: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  countryCodeText: {
-    fontSize: 15,
-    color: COLORS.navy,
-    fontWeight: '600',
-  },
-  chevron: {
-    fontSize: 14,
-    color: COLORS.gray,
-    marginLeft: 4,
-  },
-  divider: {
-    width: 1,
-    height: '60%',
-    backgroundColor: COLORS.border,
-    marginHorizontal: 12,
   },
   input: {
     flex: 1,

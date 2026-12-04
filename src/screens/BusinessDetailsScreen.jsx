@@ -26,34 +26,64 @@ const COLORS = {
 
 const BUSINESS_TYPES = ['Commission Agent', 'Trader', 'Distributor', 'Broker', 'Other'];
 
+const NAME_REGEX = /^[A-Za-z\u00C0-\u024F.]+(?:[ ][A-Za-z\u00C0-\u024F.]+)*$/;
+const MOBILE_REGEX = /^[0-9]{10}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// GSTIN: 2-digit state code + PAN + entity number + Z + check character, e.g. 29ABCDE1234F1Z5
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+const EMPTY_ERRORS = { businessName: '', city: '', state: '', contactName: '', mobile: '', email: '', gstin: '', pan: '' };
+
 // Replace with your real data source (API, static list per country, etc.)
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Chennai', 'Hyderabad', 'Pune', 'Kolkata'];
 const STATES = ['Karnataka', 'Maharashtra', 'Delhi', 'Tamil Nadu', 'Telangana', 'West Bengal'];
 
-export default function BusinessDetailsScreen({ navigation = null, onBack, onContinue }) {
+export default function BusinessDetailsScreen({ navigation = null, onBack, onContinue, initialEmail = '' }) {
   const [businessName, setBusinessName] = useState('');
   const [businessType, setBusinessType] = useState('Commission Agent');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
-  const [errors, setErrors] = useState({ businessName: '', city: '', state: '' });
+  const [address, setAddress] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [email, setEmail] = useState(initialEmail);
+  const [gstin, setGstin] = useState('');
+  const [pan, setPan] = useState('');
+  const [errors, setErrors] = useState(EMPTY_ERRORS);
+
+  // Updates a field and clears its error
+  const field = (setter, key, clean = (v) => v) => (text) => {
+    setter(clean(text));
+    if (errors[key]) setErrors((e) => ({ ...e, [key]: '' }));
+  };
+  const upper = (v) => v.toUpperCase().replace(/\s/g, '');
 
   const handleBack = () => {
     if (onBack) return onBack();
     if (navigation) navigation.goBack();
   };
 
-  const handleBusinessNameChange = (text) => {
-    setBusinessName(text);
-    if (errors.businessName) setErrors((e) => ({ ...e, businessName: '' }));
-  };
-
   const validate = () => {
-    const next = { businessName: '', city: '', state: '' };
+    const next = { ...EMPTY_ERRORS };
     if (!businessName.trim()) next.businessName = 'Business name is required';
     if (!city) next.city = 'Select a city';
     if (!state) next.state = 'Select a state';
+
+    const name = contactName.trim();
+    if (!name) next.contactName = 'Contact person is required';
+    else if (!NAME_REGEX.test(name)) next.contactName = 'Name should not contain numbers or special characters';
+    if (!mobile) next.mobile = 'Mobile number is required';
+    else if (!MOBILE_REGEX.test(mobile)) next.mobile = 'Enter 10 digit mobile number';
+    if (email.trim() && !EMAIL_REGEX.test(email.trim())) next.email = 'Enter a valid email address';
+
+    // Tax details are optional, but must be in the right format when given
+    if (gstin && !GSTIN_REGEX.test(gstin)) next.gstin = 'Enter a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5)';
+    if (pan && !PAN_REGEX.test(pan)) next.pan = 'Enter a valid 10-character PAN (e.g. ABCDE1234F)';
+    if (gstin && pan && GSTIN_REGEX.test(gstin) && gstin.slice(2, 12) !== pan) next.pan = 'PAN does not match the GSTIN';
+
     setErrors(next);
-    return !next.businessName && !next.city && !next.state;
+    return Object.values(next).every((v) => !v);
   };
 
   const handleContinue = () => {
@@ -64,10 +94,34 @@ export default function BusinessDetailsScreen({ navigation = null, onBack, onCon
         businessType,
         city,
         state,
+        address: address.trim(),
+        contactName: contactName.trim(),
+        mobile,
+        email: email.trim(),
+        gstin,
+        // The PAN is part of the GSTIN, so fill it in when only the GSTIN was given
+        pan: pan || (gstin ? gstin.slice(2, 12) : ''),
       });
     }
-    // navigation?.navigate('Home');
   };
+
+  // One labelled text box with an optional error underneath
+  const input = ({ label, icon, value, onChangeText, error, ...props }) => (
+    <>
+      <Text style={[styles.label, styles.labelSpacing]}>{label}</Text>
+      <View style={[styles.inputRow, error ? styles.inputRowError : null]}>
+        <Text style={styles.iconText}>{icon}</Text>
+        <TextInput
+          style={styles.input}
+          placeholderTextColor={COLORS.lightGray}
+          value={value}
+          onChangeText={onChangeText}
+          {...props}
+        />
+      </View>
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+    </>
+  );
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -98,7 +152,7 @@ export default function BusinessDetailsScreen({ navigation = null, onBack, onCon
               placeholder="Enter business name"
               placeholderTextColor={COLORS.lightGray}
               value={businessName}
-              onChangeText={handleBusinessNameChange}
+              onChangeText={field(setBusinessName, 'businessName')}
             />
           </View>
           {errors.businessName ? <Text style={styles.errorText}>{errors.businessName}</Text> : null}
@@ -150,6 +204,49 @@ export default function BusinessDetailsScreen({ navigation = null, onBack, onCon
               {errors.state ? <Text style={styles.errorText}>{errors.state}</Text> : null}
             </View>
           </View>
+
+          {input({ label: 'Address (optional)', icon: '📍', value: address, onChangeText: setAddress, placeholder: 'Street, area' })}
+
+          {/* Contact Details */}
+          <Text style={styles.sectionTitle}>Contact Details</Text>
+          {input({
+            label: 'Contact Person', icon: '👤', value: contactName, error: errors.contactName,
+            onChangeText: field(setContactName, 'contactName'), placeholder: 'Enter full name', autoCapitalize: 'words',
+          })}
+          <Text style={[styles.label, styles.labelSpacing]}>Mobile Number</Text>
+          <View style={[styles.inputRow, errors.mobile ? styles.inputRowError : null]}>
+            <Text style={styles.countryCodeText}>+91</Text>
+            <View style={styles.divider} />
+            <TextInput
+              style={styles.input}
+              placeholder="Enter mobile number"
+              placeholderTextColor={COLORS.lightGray}
+              keyboardType="number-pad"
+              maxLength={10}
+              value={mobile}
+              onChangeText={field(setMobile, 'mobile', (v) => v.replace(/[^0-9]/g, ''))}
+            />
+          </View>
+          {errors.mobile ? <Text style={styles.errorText}>{errors.mobile}</Text> : null}
+          {input({
+            label: 'Business Email', icon: '✉️', value: email, error: errors.email,
+            onChangeText: field(setEmail, 'email'), placeholder: 'Enter email address',
+            keyboardType: 'email-address', autoCapitalize: 'none',
+          })}
+
+          {/* Tax Details */}
+          <Text style={styles.sectionTitle}>Tax Details</Text>
+          <Text style={styles.sectionHint}>Optional. Add them now or later from your profile.</Text>
+          {input({
+            label: 'GSTIN', icon: '🧾', value: gstin, error: errors.gstin,
+            onChangeText: field(setGstin, 'gstin', upper), placeholder: '29ABCDE1234F1Z5',
+            autoCapitalize: 'characters', maxLength: 15,
+          })}
+          {input({
+            label: 'PAN', icon: '🪪', value: pan, error: errors.pan,
+            onChangeText: field(setPan, 'pan', upper), placeholder: 'ABCDE1234F',
+            autoCapitalize: 'characters', maxLength: 10,
+          })}
 
           {/* Continue button */}
           <TouchableOpacity
@@ -233,6 +330,28 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.error,
     marginTop: 6,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.navy,
+    marginTop: 32,
+  },
+  sectionHint: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginTop: 4,
+  },
+  countryCodeText: {
+    fontSize: 15,
+    color: COLORS.navy,
+    fontWeight: '600',
+  },
+  divider: {
+    width: 1,
+    height: '60%',
+    backgroundColor: COLORS.border,
+    marginHorizontal: 12,
   },
   radioGroup: {
     marginTop: 4,

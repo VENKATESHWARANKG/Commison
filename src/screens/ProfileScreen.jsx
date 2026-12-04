@@ -94,6 +94,12 @@ export default function ProfileScreen({ profile = null, mobile = '', onLogout, o
               <Row label="Your Role" value={profile.role} last />
             </View>
 
+            <Text style={styles.sectionTitle}>Tax Details</Text>
+            <View style={styles.card}>
+              <Row label="GSTIN" value={profile.gstin || 'Not added'} />
+              <Row label="PAN" value={profile.pan || 'Not added'} last />
+            </View>
+
             <Text style={styles.sectionTitle}>Deals In</Text>
             <View style={styles.card}>
               {categories.length > 0 ? (

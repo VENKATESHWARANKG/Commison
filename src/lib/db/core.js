@@ -98,24 +98,41 @@ export const WALKIN_SUPPLIER = { code: 'S-WALKIN', name: 'Cash Supplier (Walk-in
 let ctx = null; // { companyId, branchId, unitId, groups: Map, ledgers: Map(lower name -> row), fy: Map }
 let ctxPromise = null;
 
-// The signed-up person's business details stay on the device (dataStore.profile); the app hands in a loader
-let profileLoader = async () => null;
-export const setProfileLoader = (fn) => { profileLoader = fn; };
-async function loadProfile() {
-  try { return await profileLoader(); } catch { return null; }
+
+// The signed-in user's company (row level security only returns companies they are a member of), or null
+export async function myCompany() {
+  const [company] = await selectAll('company', '*', (q) => q.order('company_id').limit(1));
+  return company || null;
+}
+
+// Creates the company, its head-office branch and the signed-in user's membership in one step
+// (create_company in supabase/migrations/20261204000600_company_membership.sql). Returns the company row;
+// if the user already has a company, returns that one instead.
+export async function createCompany(p) {
+  const company = check(await db().rpc('create_company', {
+    details: {
+      company_name: p.businessName,
+      business_type: p.businessType || null,
+      business_categories: p.categories || [],
+      contact_name: p.contactName || null,
+      phone: p.mobile || null,
+      email: p.email || null,
+      tax_number: p.gstin || null,
+      pan_number: p.pan || null,
+      address_line1: p.address || null,
+      city: p.city || null,
+      state: p.state || null,
+      member_role: p.role || null,
+    },
+  }), 'create the company');
+  ctx = null;
+  return company;
 }
 
 async function buildWorkspace() {
-  let [company] = await selectAll('company', '*', (q) => q.order('company_id').limit(1));
-  if (!company) {
-    const p = await loadProfile();
-    company = await insertOne('company', {
-      company_code: 'MAIN',
-      company_name: (p && p.businessName) || 'My Business',
-      city: (p && p.city) || null,
-      state: (p && p.state) || null,
-    }, 'set up the company');
-  }
+  // Companies are only created by createCompany() during setup; database policies refuse direct inserts
+  const company = await myCompany();
+  if (!company) throw new Error('Your company is not set up yet. Log out and log in again to finish setup.');
   const companyId = company.company_id;
 
   let [branch] = await selectAll('branch', '*', (q) => q.eq('company_id', companyId).order('branch_id').limit(1));
