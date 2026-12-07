@@ -192,3 +192,6 @@ END $$;
 
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon;
+
+-- Make the API (PostgREST) see the new function and table right away
+NOTIFY pgrst, 'reload schema';
