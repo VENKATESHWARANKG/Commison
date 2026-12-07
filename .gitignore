@@ -10,3 +10,8 @@ expo-env.d.ts
 .env*.local
 .expo/
 /dist
+
+# Generated native project (Continuous Native Generation) and macOS metadata
+/android
+/ios
+.DS_Store
