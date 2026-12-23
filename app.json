@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Biyar",
+    "name": "BHYAAR",
     "slug": "CommissionAgentApp",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -28,7 +28,7 @@
         {
           "backgroundColor": "#EEF4FF",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 170
+          "imageWidth": 240
         }
       ],
       "expo-asset",

@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { BiyarLogo, Handshake } from '../components/login/BiyarLogo';
+import { BrandLogo, Handshake } from '../components/login/BrandLogo';
 import { useLoop } from '../components/login/useLoop';
 import { Backdrop, BottomWave, Ribbons } from '../components/login/Waves';
 
@@ -160,7 +160,7 @@ export default function LoginScreen({ onLogin, onCreateAccountPress, initialEmai
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <BiyarLogo width={297 * heroScale} />
+          <BrandLogo width={345 * heroScale} />
 
           <View style={[styles.hands, { height: 122 * heroScale }]}>
             <Ribbons height={122 * heroScale} />
