@@ -5,14 +5,13 @@ import {
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { ScrollView, TouchableOpacity } from '../components/motion';
 import { dataStore } from '../app/utils/dataStore';
 import { getSide, isReturn, nextDocNumber, sameName } from '../app/utils/invoiceHelpers';
 import { COLORS } from '../app/utils/theme';

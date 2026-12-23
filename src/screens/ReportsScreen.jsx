@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, SafeAreaView, StatusBar } from 'react-native';
+import { GrowBar, ScrollView, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
 
 const PERIODS = ['Today', 'Week', 'Month', 'Year'];
@@ -49,14 +50,14 @@ export default function ReportsScreen({ navigation = null, onBack }) {
           ))}
         </View>
 
-        {SUMMARY.map((item) => (
+        {SUMMARY.map((item, i) => (
           <View key={item.key} style={styles.summaryCard}>
             <View style={styles.summaryTopRow}>
               <Text style={styles.summaryLabel}>{item.label}</Text>
               <Text style={[styles.summaryValue, { color: item.tint }]}>{item.value}</Text>
             </View>
             <View style={[styles.barTrack, { backgroundColor: item.bg }]}>
-              <View style={[styles.barFill, { width: `${item.pct}%`, backgroundColor: item.tint }]} />
+              <GrowBar pct={item.pct} delay={200 + i * 120} style={[styles.barFill, { backgroundColor: item.tint }]} />
             </View>
           </View>
         ))}

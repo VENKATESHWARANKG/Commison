@@ -5,17 +5,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   SafeAreaView,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Switch,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { FlatList, ScrollView, TouchableOpacity } from '../../components/motion';
 import { COLORS } from '../../app/utils/theme';
 import DropdownField from '../../components/DropdownField';
 import { SCHEMA } from '../../data/schemaMeta';

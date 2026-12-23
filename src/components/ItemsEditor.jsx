@@ -1,4 +1,5 @@
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { TouchableOpacity } from './motion';
 import { COLORS } from '../app/utils/theme';
 import { validateRequired } from '../app/utils/validators';
 import RadioGroup from './RadioGroup';

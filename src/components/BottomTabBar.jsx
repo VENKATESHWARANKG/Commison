@@ -1,5 +1,8 @@
-import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { COLORS } from '../app/utils/theme';
+import { TouchableOpacity } from './motion';
 
 const TABS = [
   { key: 'home', label: 'Home', emoji: '🏠' },
@@ -8,10 +11,31 @@ const TABS = [
   { key: 'payments', label: 'Payments', emoji: '💳' },
   { key: 'profile', label: 'Profile', emoji: '👤' },
 ];
+const WIDTH = 100 / TABS.length; // percent
+
+// Every tab screen draws its own bar, so the last position is remembered here for the highlight to slide from
+let lastIndex = 0;
 
 export default function BottomTabBar({ activeTab, onTabPress }) {
+  const index = TABS.findIndex((tab) => tab.key === activeTab);
+  const position = useSharedValue(lastIndex);
+  const bounce = useSharedValue(1);
+
+  useEffect(() => {
+    if (index === lastIndex) return;
+    lastIndex = index;
+    position.set(withSpring(index, { damping: 16, stiffness: 180 }));
+    bounce.set(withSequence(withTiming(1.3, { duration: 130 }), withSpring(1, { damping: 8, stiffness: 200 })));
+  }, [index, position, bounce]);
+
+  const highlightStyle = useAnimatedStyle(() => ({ left: `${position.get() * WIDTH}%` }));
+  const bounceStyle = useAnimatedStyle(() => ({ transform: [{ scale: bounce.get() }] }));
+
   return (
     <View style={styles.tabBar}>
+      <Animated.View style={[styles.highlight, highlightStyle]}>
+        <View style={styles.highlightLine} />
+      </Animated.View>
       {TABS.map((tab) => {
         const isActive = activeTab === tab.key;
         return (
@@ -21,9 +45,9 @@ export default function BottomTabBar({ activeTab, onTabPress }) {
             activeOpacity={0.7}
             onPress={() => onTabPress && onTabPress(tab.key)}
           >
-            <Text style={[styles.tabEmoji, isActive ? styles.tabEmojiActive : null]}>
+            <Animated.Text style={[styles.tabEmoji, isActive ? styles.tabEmojiActive : null, isActive ? bounceStyle : null]}>
               {tab.emoji}
-            </Text>
+            </Animated.Text>
             <Text style={[styles.tabLabel, isActive ? styles.tabLabelActive : null]}>
               {tab.label}
             </Text>
@@ -43,6 +67,8 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: Platform.OS === 'ios' ? 22 : 10,
   },
+  highlight: { position: 'absolute', top: -1, width: `${WIDTH}%`, alignItems: 'center' },
+  highlightLine: { width: 36, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, backgroundColor: COLORS.blue },
   tabItem: {
     flex: 1,
     alignItems: 'center',

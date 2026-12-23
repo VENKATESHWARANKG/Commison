@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, SafeAreaView, StyleSheet, View } from 'react-native';
+import { SplashDone } from '../components/BrandSplash';
 import { DbNotConfigured } from '../components/DbNotConfigured';
 import { createCompany, myCompany, resetWorkspaceCache } from '../lib/db/index.js';
 import { signInWithPassword, signUpWithPassword } from '../lib/auth';
@@ -34,6 +35,7 @@ import ViewReturnsScreen from '../screens/ViewReturnsScreen';
 import { dataStore } from '../app/utils/dataStore';
 import { isReturn, nextDocNumber } from '../app/utils/invoiceHelpers';
 import MenuDrawer from '../components/MenuDrawer';
+import { ScreenTransition } from '../components/motion';
 import CreateOrderScreen from '../screens/CreateOrderScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import ViewOrdersScreen from '../screens/ViewOrdersScreen';
@@ -42,6 +44,7 @@ import RecordsBrowser from '../screens/records/RecordsBrowser';
 export default function App() {
   // ---- Onboarding state ----
   // 'welcome' (login) | 'createAccount' | 'businessDetails' | 'categoryRole' | 'setupComplete' | 'app'
+  const splashDone = useContext(SplashDone);
   const [screen, setScreen] = useState('welcome');
   const [history, setHistory] = useState([]);
   const [mobile, setMobile] = useState('');
@@ -223,345 +226,360 @@ export default function App() {
     return () => sub.remove();
   });
 
-  // ---------------------------------------------------------------
-  // ONBOARDING SCREENS
-  // ---------------------------------------------------------------
-  // Wait for the saved login session before choosing between the welcome screen and the app
-  if (!dbChecked && screen === 'welcome') {
-    return <SafeAreaView style={gate.safe}><ActivityIndicator style={{ marginTop: 48 }} /></SafeAreaView>;
-  }
+  // Wait for the saved login session before choosing between the welcome screen and the app,
+  // and for the splash to finish so the first screen's animation is not played behind it
+  const waiting = !splashDone || (screen === 'welcome' && !dbChecked);
 
-  if (screen === 'welcome') {
-    return (
-      <LoginScreen
-        initialEmail={loginEmail}
-        notice={loginNotice}
-        onLogin={async (email, password) => {
-          const session = await signInWithPassword(email, password); // errors show in the login card
-          setLoginNotice('');
-          setDbSession(session);
-          await enterAfterLogin(session.user);
-        }}
-        onCreateAccountPress={() => {
-          setLoginNotice('');
-          go('createAccount');
-        }}
-      />
-    );
-  }
+  const renderScreen = () => {
+    // ---------------------------------------------------------------
+    // ONBOARDING SCREENS
+    // ---------------------------------------------------------------
+    if (waiting) {
+      return <SafeAreaView style={gate.safe}><ActivityIndicator style={{ marginTop: 48 }} /></SafeAreaView>;
+    }
 
-  if (screen === 'createAccount') {
-    return (
-      <CreateAccountScreen
-        onBack={goBack}
-        onContinue={async (details) => {
-          const session = await signUpWithPassword(details); // errors show on the create-account screen
-          if (!session) {
-            // "Confirm email" is on in Supabase: no JWT until the emailed link is opened
-            setLoginEmail(details.email);
-            setLoginNotice(`We sent a link to ${details.email}. Open it to confirm your email, then log in.`);
-            resetTo('welcome');
-            return;
-          }
-          setDbSession(session);
-          setLoginEmail(details.email);
-          resetTo('businessDetails'); // a new login has no company yet: set it up next
-        }}
-        onLoginPress={() => resetTo('welcome')}
-      />
-    );
-  }
-
-  if (screen === 'businessDetails') {
-    return (
-      <BusinessDetailsScreen
-        initialEmail={(profile && profile.email) || loginEmail}
-        onBack={handleLogout} // leaving setup logs out; logging in again comes back here
-        onContinue={(details) => {
-          setProfile((p) => ({ ...p, ...details, name: details.contactName }));
-          go('categoryRole');
-        }}
-      />
-    );
-  }
-
-  if (screen === 'categoryRole') {
-    return (
-      <CategoryRoleScreen
-        onBack={goBack}
-        onFinishSetup={async (data) => {
-          // Creates the company, head-office branch and this login's membership (errors show on the screen)
-          const company = await createCompany({ ...profile, categories: data.categories, role: data.role });
-          await dataStore.profile.set({ companyId: company.company_id, categories: data.categories, role: data.role });
-          await applyCompany(company);
-          go('setupComplete');
-        }}
-      />
-    );
-  }
-
-  if (screen === 'setupComplete') {
-    return <SetupCompleteScreen onGoToDashboard={() => resetTo('app')} />;
-  }
-
-  // ---------------------------------------------------------------
-  // MAIN APP (screen === 'app')
-  // ---------------------------------------------------------------
-  // No session yet (or it just ended, and the auth listener is sending them back to the welcome screen)
-  if (!dbChecked || (isSupabaseConfigured && !dbSession)) {
-    return <SafeAreaView style={gate.safe}><ActivityIndicator style={{ marginTop: 48 }} /></SafeAreaView>;
-  }
-  if (!isSupabaseConfigured) {
-    return (
-      <SafeAreaView style={gate.safe}>
-        <View style={gate.body}>
-          <DbNotConfigured />
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (stackScreen === 'createInvoice') {
-    return (
-      <CreateInvoiceScreen
-        onBack={pop}
-        onSave={saving(async (saved) => {
-          // The screen sends one record per invoice (several when "Without Invoice" has multiple entries)
-          const records = Array.isArray(saved) ? saved : [saved];
-          for (const record of records) {
-            // A Transfer Goods Return is an entry against existing invoices, not an invoice: it has its own store
-            if (record.entryType === 'transfer-return') {
-              await dataStore.transfers.add(record);
-              continue;
-            }
-            let id = record.id;
-            if (!id) {
-              const existing = await dataStore.invoices.getAll();
-              const billed = record.withInvoice !== false;
-              id = isReturn(record)
-                ? nextDocNumber(existing, billed ? 'RET' : 'NBR', 1001)
-                : nextDocNumber(existing, billed ? 'INV' : 'NB', billed ? 10024 : 1001);
-            }
-            await dataStore.invoices.add({ ...record, id });
-          }
-          pop();
-        })}
-      />
-    );
-  }
-
-  if (stackScreen === 'createLedger') {
-    return (
-      <CreateLedgerScreen
-        onBack={pop}
-        onSave={saving(async (ledger) => {
-          await dataStore.ledgers.add(ledger);
-          // Sundry Debtors = parties who owe you (your Buyers); Sundry Creditors = parties you owe (your Sellers).
-          // Registering them here too means they immediately show up on the Parties screen.
-          if (ledger.ledgerGroup === 'Sundry Debtors') {
-            await dataStore.buyers.add({ name: ledger.ledgerName, mobile: '' });
-          } else if (ledger.ledgerGroup === 'Sundry Creditors') {
-            await dataStore.sellers.add({ name: ledger.ledgerName, mobile: '' });
-          }
-          pop();
-        })}
-      />
-    );
-  }
-
-  if (stackScreen === 'createPayment') {
-    return (
-      <CreatePaymentScreen
-        onBack={pop}
-        onSave={saving(async (saved) => {
-          // One payment, or several when a multiple-invoice payment has different dates per invoice
-          const items = Array.isArray(saved) ? saved : [saved];
-          for (const item of items) {
-            if (item.entryType === 'settlement' || item.entryType === 'journal') {
-              // Settlements are kept apart from payments; each gets a reference number (STL-…)
-              const existing = await dataStore.journals.getAll();
-              await dataStore.journals.add({ ...item, id: item.id || nextDocNumber(existing, 'STL', 1001) });
-            } else {
-              // Payments (PAY-…), receipts (RCT-…) and contras (CON-…) share one list, each with its own reference number
-              const existing = await dataStore.payments.getAll();
-              const prefix = item.voucherType === 'Contra' ? 'CON' : item.direction === 'in' ? 'RCT' : 'PAY';
-              await dataStore.payments.add({ ...item, id: item.id || nextDocNumber(existing, prefix, 1001) });
-            }
-          }
-          pop();
-        })}
-      />
-    );
-  }
-
-  if (stackScreen === 'viewInvoices') {
-    return (
-      <InvoicesScreen
-        showTabBar={false}
-        onBack={pop}
-        onNewInvoice={() => push('createInvoice')}
-        onInvoicePress={(invoice) => console.log('Invoice tapped', invoice)}
-      />
-    );
-  }
-
-  if (stackScreen === 'viewReturns') {
-    return (
-      <ViewReturnsScreen
-        onBack={pop}
-        onReturnPress={(ret) => console.log('Return tapped', ret)}
-      />
-    );
-  }
-
-  if (stackScreen === 'records') {
-    return <RecordsBrowser onBack={pop} />;
-  }
-
-  if (stackScreen === 'reports') {
-    return <ReportsScreen onBack={pop} />;
-  }
-
-  if (stackScreen === 'recordExpense') {
-    return (
-      <RecordExpenseScreen
-        onBack={pop}
-        onSave={saving(async (expense) => {
-          // Reference number (EXP-…) so a journal entry can point to this expense
-          const existing = await dataStore.expenses.getAll();
-          await dataStore.expenses.add({ ...expense, id: nextDocNumber(existing, 'EXP', 1001) });
-          pop();
-        })}
-      />
-    );
-  }
-
-  if (stackScreen === 'addBuyer') {
-    return (
-      <AddBuyerScreen
-        onBack={pop}
-        onSave={saving(async (buyer) => { await dataStore.buyers.add(buyer); pop(); })}
-      />
-    );
-  }
-
-  if (stackScreen === 'addSeller') {
-    return (
-      <AddSellerScreen
-        onBack={pop}
-        onSave={saving(async (seller) => { await dataStore.sellers.add(seller); pop(); })}
-      />
-    );
-  }
-
-  if (stackScreen === 'addTransporter') {
-    return (
-      <AddTransporterScreen
-        onBack={pop}
-        onSave={saving(async (transporter) => { await dataStore.transporters.add(transporter); pop(); })}
-      />
-    );
-  }
-
-  if (stackScreen === 'viewLRs') {
-    return (
-      <ViewLRsScreen onBack={pop} onAddLR={() => push('addLR')} />
-    );
-  }
-
-  if (stackScreen === 'addLR') {
-    return (
-      <AddLRScreen
-        onBack={pop}
-        onSave={saving(async (lr) => { await dataStore.lrs.add(lr); pop(); })}
-      />
-    );
-  }
-
-  if (stackScreen === 'createOrder') {
-    return (
-      <CreateOrderScreen
-        onBack={pop}
-        onSave={saving(async (order) => {
-          const existing = await dataStore.orders.getAll();
-          await dataStore.orders.add({ ...order, id: nextDocNumber(existing, 'ORD', 5001) });
-          pop();
-        })}
-      />
-    );
-  }
-
-  if (stackScreen === 'viewOrders') {
-    return (
-      <ViewOrdersScreen
-        onBack={pop}
-        onAddOrder={() => push('createOrder')}
-        onOrderPress={(order) => console.log('Order tapped', order)}
-      />
-    );
-  }
-
-  // --- Bottom tabs ---
-  return (
-    <>
-      {activeTab === 'home' && (
-        <DashboardScreen
-          userName={userName || 'there'}
-          onMenuPress={() => setMenuVisible(true)}
-          onNotificationPress={() => console.log('Notifications tapped')}
-          onQuickAction={handleQuickAction}
-          onViewAllInvoices={() => push('viewInvoices')}
-          onInvoicePress={(invoice) => console.log('Invoice tapped', invoice)}
-          onTabPress={goToTab}
+    if (screen === 'welcome') {
+      return (
+        <LoginScreen
+          initialEmail={loginEmail}
+          notice={loginNotice}
+          onLogin={async (email, password) => {
+            const session = await signInWithPassword(email, password); // errors show in the login card
+            setLoginNotice('');
+            setDbSession(session);
+            await enterAfterLogin(session.user);
+          }}
+          onCreateAccountPress={() => {
+            setLoginNotice('');
+            go('createAccount');
+          }}
         />
-      )}
+      );
+    }
 
-      {activeTab === 'invoices' && (
+    if (screen === 'createAccount') {
+      return (
+        <CreateAccountScreen
+          onBack={goBack}
+          onContinue={async (details) => {
+            const session = await signUpWithPassword(details); // errors show on the create-account screen
+            if (!session) {
+              // "Confirm email" is on in Supabase: no JWT until the emailed link is opened
+              setLoginEmail(details.email);
+              setLoginNotice(`We sent a link to ${details.email}. Open it to confirm your email, then log in.`);
+              resetTo('welcome');
+              return;
+            }
+            setDbSession(session);
+            setLoginEmail(details.email);
+            resetTo('businessDetails'); // a new login has no company yet: set it up next
+          }}
+          onLoginPress={() => resetTo('welcome')}
+        />
+      );
+    }
+
+    if (screen === 'businessDetails') {
+      return (
+        <BusinessDetailsScreen
+          initialEmail={(profile && profile.email) || loginEmail}
+          onBack={handleLogout} // leaving setup logs out; logging in again comes back here
+          onContinue={(details) => {
+            setProfile((p) => ({ ...p, ...details, name: details.contactName }));
+            go('categoryRole');
+          }}
+        />
+      );
+    }
+
+    if (screen === 'categoryRole') {
+      return (
+        <CategoryRoleScreen
+          onBack={goBack}
+          onFinishSetup={async (data) => {
+            // Creates the company, head-office branch and this login's membership (errors show on the screen)
+            const company = await createCompany({ ...profile, categories: data.categories, role: data.role });
+            await dataStore.profile.set({ companyId: company.company_id, categories: data.categories, role: data.role });
+            await applyCompany(company);
+            go('setupComplete');
+          }}
+        />
+      );
+    }
+
+    if (screen === 'setupComplete') {
+      return <SetupCompleteScreen onGoToDashboard={() => resetTo('app')} />;
+    }
+
+    // ---------------------------------------------------------------
+    // MAIN APP (screen === 'app')
+    // ---------------------------------------------------------------
+    // No session yet (or it just ended, and the auth listener is sending them back to the welcome screen)
+    if (!dbChecked || (isSupabaseConfigured && !dbSession)) {
+      return <SafeAreaView style={gate.safe}><ActivityIndicator style={{ marginTop: 48 }} /></SafeAreaView>;
+    }
+    if (!isSupabaseConfigured) {
+      return (
+        <SafeAreaView style={gate.safe}>
+          <View style={gate.body}>
+            <DbNotConfigured />
+          </View>
+        </SafeAreaView>
+      );
+    }
+
+    if (stackScreen === 'createInvoice') {
+      return (
+        <CreateInvoiceScreen
+          onBack={pop}
+          onSave={saving(async (saved) => {
+            // The screen sends one record per invoice (several when "Without Invoice" has multiple entries)
+            const records = Array.isArray(saved) ? saved : [saved];
+            for (const record of records) {
+              // A Transfer Goods Return is an entry against existing invoices, not an invoice: it has its own store
+              if (record.entryType === 'transfer-return') {
+                await dataStore.transfers.add(record);
+                continue;
+              }
+              let id = record.id;
+              if (!id) {
+                const existing = await dataStore.invoices.getAll();
+                const billed = record.withInvoice !== false;
+                id = isReturn(record)
+                  ? nextDocNumber(existing, billed ? 'RET' : 'NBR', 1001)
+                  : nextDocNumber(existing, billed ? 'INV' : 'NB', billed ? 10024 : 1001);
+              }
+              await dataStore.invoices.add({ ...record, id });
+            }
+            pop();
+          })}
+        />
+      );
+    }
+
+    if (stackScreen === 'createLedger') {
+      return (
+        <CreateLedgerScreen
+          onBack={pop}
+          onSave={saving(async (ledger) => {
+            await dataStore.ledgers.add(ledger);
+            // Sundry Debtors = parties who owe you (your Buyers); Sundry Creditors = parties you owe (your Sellers).
+            // Registering them here too means they immediately show up on the Parties screen.
+            if (ledger.ledgerGroup === 'Sundry Debtors') {
+              await dataStore.buyers.add({ name: ledger.ledgerName, mobile: '' });
+            } else if (ledger.ledgerGroup === 'Sundry Creditors') {
+              await dataStore.sellers.add({ name: ledger.ledgerName, mobile: '' });
+            }
+            pop();
+          })}
+        />
+      );
+    }
+
+    if (stackScreen === 'createPayment') {
+      return (
+        <CreatePaymentScreen
+          onBack={pop}
+          onSave={saving(async (saved) => {
+            // One payment, or several when a multiple-invoice payment has different dates per invoice
+            const items = Array.isArray(saved) ? saved : [saved];
+            for (const item of items) {
+              if (item.entryType === 'settlement' || item.entryType === 'journal') {
+                // Settlements are kept apart from payments; each gets a reference number (STL-…)
+                const existing = await dataStore.journals.getAll();
+                await dataStore.journals.add({ ...item, id: item.id || nextDocNumber(existing, 'STL', 1001) });
+              } else {
+                // Payments (PAY-…), receipts (RCT-…) and contras (CON-…) share one list, each with its own reference number
+                const existing = await dataStore.payments.getAll();
+                const prefix = item.voucherType === 'Contra' ? 'CON' : item.direction === 'in' ? 'RCT' : 'PAY';
+                await dataStore.payments.add({ ...item, id: item.id || nextDocNumber(existing, prefix, 1001) });
+              }
+            }
+            pop();
+          })}
+        />
+      );
+    }
+
+    if (stackScreen === 'viewInvoices') {
+      return (
         <InvoicesScreen
+          showTabBar={false}
+          onBack={pop}
           onNewInvoice={() => push('createInvoice')}
           onInvoicePress={(invoice) => console.log('Invoice tapped', invoice)}
-          onTabPress={goToTab}
         />
-      )}
+      );
+    }
 
-      {activeTab === 'parties' && (
-        <PartiesScreen
-          onPartyPress={(party) => console.log('Party tapped', party)}
-          onAddBuyer={() => push('addBuyer')}
-          onAddSeller={() => push('addSeller')}
-          onTabPress={goToTab}
+    if (stackScreen === 'viewReturns') {
+      return (
+        <ViewReturnsScreen
+          onBack={pop}
+          onReturnPress={(ret) => console.log('Return tapped', ret)}
         />
-      )}
+      );
+    }
 
-      {activeTab === 'payments' && (
-        <PaymentsScreen
-          onPaymentPress={(payment) => console.log('Payment tapped', payment)}
-          onRecordPayment={() => push('createPayment')}
-          onTabPress={goToTab}
+    if (stackScreen === 'records') {
+      return <RecordsBrowser onBack={pop} />;
+    }
+
+    if (stackScreen === 'reports') {
+      return <ReportsScreen onBack={pop} />;
+    }
+
+    if (stackScreen === 'recordExpense') {
+      return (
+        <RecordExpenseScreen
+          onBack={pop}
+          onSave={saving(async (expense) => {
+            // Reference number (EXP-…) so a journal entry can point to this expense
+            const existing = await dataStore.expenses.getAll();
+            await dataStore.expenses.add({ ...expense, id: nextDocNumber(existing, 'EXP', 1001) });
+            pop();
+          })}
         />
-      )}
+      );
+    }
 
-      {activeTab === 'profile' && (
-        <ProfileScreen
-          profile={profile}
-          mobile={mobile}
-          onLogout={handleLogout}
-          onResetData={handleResetData}
-          onTabPress={goToTab}
+    if (stackScreen === 'addBuyer') {
+      return (
+        <AddBuyerScreen
+          onBack={pop}
+          onSave={saving(async (buyer) => { await dataStore.buyers.add(buyer); pop(); })}
         />
-      )}
+      );
+    }
 
-      <MenuDrawer
-        visible={menuVisible}
-        name={(profile && profile.name) || userName}
-        subtitle={(profile && profile.businessName) || (mobile ? `+91 ${mobile}` : '')}
-        onClose={() => setMenuVisible(false)}
-        onSelect={(key) => {
-          setMenuVisible(false);
-          push(key); // 'createOrder' | 'viewOrders' | 'recordExpense' | 'reports' | 'addTransporter' | 'viewLRs'
-        }}
-      />
-    </>
+    if (stackScreen === 'addSeller') {
+      return (
+        <AddSellerScreen
+          onBack={pop}
+          onSave={saving(async (seller) => { await dataStore.sellers.add(seller); pop(); })}
+        />
+      );
+    }
+
+    if (stackScreen === 'addTransporter') {
+      return (
+        <AddTransporterScreen
+          onBack={pop}
+          onSave={saving(async (transporter) => { await dataStore.transporters.add(transporter); pop(); })}
+        />
+      );
+    }
+
+    if (stackScreen === 'viewLRs') {
+      return (
+        <ViewLRsScreen onBack={pop} onAddLR={() => push('addLR')} />
+      );
+    }
+
+    if (stackScreen === 'addLR') {
+      return (
+        <AddLRScreen
+          onBack={pop}
+          onSave={saving(async (lr) => { await dataStore.lrs.add(lr); pop(); })}
+        />
+      );
+    }
+
+    if (stackScreen === 'createOrder') {
+      return (
+        <CreateOrderScreen
+          onBack={pop}
+          onSave={saving(async (order) => {
+            const existing = await dataStore.orders.getAll();
+            await dataStore.orders.add({ ...order, id: nextDocNumber(existing, 'ORD', 5001) });
+            pop();
+          })}
+        />
+      );
+    }
+
+    if (stackScreen === 'viewOrders') {
+      return (
+        <ViewOrdersScreen
+          onBack={pop}
+          onAddOrder={() => push('createOrder')}
+          onOrderPress={(order) => console.log('Order tapped', order)}
+        />
+      );
+    }
+
+    // --- Bottom tabs ---
+    return (
+      <>
+        {activeTab === 'home' && (
+          <DashboardScreen
+            userName={userName || 'there'}
+            onMenuPress={() => setMenuVisible(true)}
+            onNotificationPress={() => console.log('Notifications tapped')}
+            onQuickAction={handleQuickAction}
+            onViewAllInvoices={() => push('viewInvoices')}
+            onInvoicePress={(invoice) => console.log('Invoice tapped', invoice)}
+            onTabPress={goToTab}
+          />
+        )}
+
+        {activeTab === 'invoices' && (
+          <InvoicesScreen
+            onNewInvoice={() => push('createInvoice')}
+            onInvoicePress={(invoice) => console.log('Invoice tapped', invoice)}
+            onTabPress={goToTab}
+          />
+        )}
+
+        {activeTab === 'parties' && (
+          <PartiesScreen
+            onPartyPress={(party) => console.log('Party tapped', party)}
+            onAddBuyer={() => push('addBuyer')}
+            onAddSeller={() => push('addSeller')}
+            onTabPress={goToTab}
+          />
+        )}
+
+        {activeTab === 'payments' && (
+          <PaymentsScreen
+            onPaymentPress={(payment) => console.log('Payment tapped', payment)}
+            onRecordPayment={() => push('createPayment')}
+            onTabPress={goToTab}
+          />
+        )}
+
+        {activeTab === 'profile' && (
+          <ProfileScreen
+            profile={profile}
+            mobile={mobile}
+            onLogout={handleLogout}
+            onResetData={handleResetData}
+            onTabPress={goToTab}
+          />
+        )}
+
+        <MenuDrawer
+          visible={menuVisible}
+          name={(profile && profile.name) || userName}
+          subtitle={(profile && profile.businessName) || (mobile ? `+91 ${mobile}` : '')}
+          onClose={() => setMenuVisible(false)}
+          onSelect={(key) => {
+            setMenuVisible(false);
+            push(key); // 'createOrder' | 'viewOrders' | 'recordExpense' | 'reports' | 'addTransporter' | 'viewLRs'
+          }}
+        />
+      </>
+    );
+  };
+
+  return (
+    <ScreenTransition
+      id={waiting ? 'waiting' : screen === 'app' ? `app/${stackScreen || 'tabs'}` : screen}
+      depth={screen === 'app' ? 100 + stack.length : history.length}
+      still={screen === 'welcome'} // the login screen has its own opening animation
+    >
+      {renderScreen()}
+    </ScreenTransition>
   );
 }
 

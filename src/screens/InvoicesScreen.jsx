@@ -3,13 +3,12 @@ import {
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  FlatList,
   Alert,
 } from 'react-native';
+import { FlatList, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
 import BottomTabBar from '../components/BottomTabBar';
 import InvoiceBreakupModal from '../components/InvoiceBreakupModal';

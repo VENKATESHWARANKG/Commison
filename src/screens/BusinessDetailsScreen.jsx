@@ -3,14 +3,13 @@ import {
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { ScrollView, TouchableOpacity } from '../components/motion';
 import DropdownField from '../components/DropdownField';
 import { INDIAN_STATES, districtOptions } from '../data/indiaLocations';
 

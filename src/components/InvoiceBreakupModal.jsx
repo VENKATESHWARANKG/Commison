@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Modal, Pressable, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Modal, Pressable } from 'react-native';
+import { ScrollView, TouchableOpacity } from './motion';
 import { COLORS } from '../app/utils/theme';
 
 export default function InvoiceBreakupModal({ visible, invoice, onClose }) {

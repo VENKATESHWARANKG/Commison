@@ -6,9 +6,9 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { TouchableOpacity } from './motion';
 import { COLORS } from '../app/utils/theme';
 
 // options: ['Cash', 'HDFC Bank'] or [{ value, label, description? }]

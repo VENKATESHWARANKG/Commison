@@ -2,11 +2,11 @@ import React from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
 } from 'react-native';
+import { Appear, PopIn, TouchableOpacity } from '../components/motion';
 
 const COLORS = {
   navy: '#1B2559',
@@ -31,25 +31,27 @@ export default function SetupCompleteScreen({ navigation = null, onGoToDashboard
 
         {/* Confetti + check */}
         <View style={styles.checkWrap}>
-          <Text style={[styles.confetti, styles.confettiTopLeft]}>🎉</Text>
-          <Text style={[styles.confetti, styles.confettiTopRight]}>✨</Text>
-          <Text style={[styles.confetti, styles.confettiBottomLeft]}>🎊</Text>
-          <Text style={[styles.confetti, styles.confettiBottomRight]}>⭐</Text>
-          <View style={styles.checkCircle}>
+          <PopIn delay={500} style={[styles.confetti, styles.confettiTopLeft]}><Text style={styles.confettiEmoji}>🎉</Text></PopIn>
+          <PopIn delay={620} style={[styles.confetti, styles.confettiTopRight]}><Text style={styles.confettiEmoji}>✨</Text></PopIn>
+          <PopIn delay={740} style={[styles.confetti, styles.confettiBottomLeft]}><Text style={styles.confettiEmoji}>🎊</Text></PopIn>
+          <PopIn delay={860} style={[styles.confetti, styles.confettiBottomRight]}><Text style={styles.confettiEmoji}>⭐</Text></PopIn>
+          <PopIn delay={150} style={styles.checkCircle}>
             <Text style={styles.checkMark}>✓</Text>
-          </View>
+          </PopIn>
         </View>
 
         {/* Heading */}
-        <Text style={styles.title}>All Set! 🎉</Text>
-        <Text style={styles.subtitle}>
-          Your account is ready to go.{'\n'}Start managing your business{'\n'}like a pro.
-        </Text>
+        <Appear delay={350}>
+          <Text style={styles.title}>All Set! 🎉</Text>
+          <Text style={styles.subtitle}>
+            Your account is ready to go.{'\n'}Start managing your business{'\n'}like a pro.
+          </Text>
+        </Appear>
 
         {/* Illustration placeholder */}
-        <View style={styles.illustrationBox}>
+        <Appear delay={500} style={styles.illustrationBox}>
           <Text style={styles.illustrationEmoji}>📋  📦  🧮</Text>
-        </View>
+        </Appear>
 
         <View style={styles.spacer} />
 
@@ -98,10 +100,8 @@ const styles = StyleSheet.create({
     fontSize: 42,
     fontWeight: '700',
   },
-  confetti: {
-    position: 'absolute',
-    fontSize: 20,
-  },
+  confetti: { position: 'absolute' },
+  confettiEmoji: { fontSize: 20 },
   confettiTopLeft: {
     top: -6,
     left: 24,

@@ -3,14 +3,13 @@ import {
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  ScrollView,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { ScrollView, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
 import DateField, { formatDate } from '../components/DateField';
 import { validateName, validateMobile, validateRequired } from '../app/utils/validators';

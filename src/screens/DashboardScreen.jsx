@@ -2,15 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  ScrollView,
   Platform,
   Modal,
   Pressable,
 } from 'react-native';
+import { AnimatedPressable, CountUp, PopIn, ScrollView, TouchableOpacity } from '../components/motion';
+import { ZoomIn } from 'react-native-reanimated';
 import BottomTabBar from '../components/BottomTabBar';
 import { dataStore } from '../app/utils/dataStore';
 import { summarizeInvoices, getSide } from '../app/utils/invoiceHelpers';
@@ -133,10 +133,10 @@ export default function DashboardScreen({
   }, [summaries, period, customFrom, customTo]);
 
   const summaryCards = [
-    { key: 'sales', label: 'Total Sales', value: money(totals.sales), emoji: '💰', bg: COLORS.greenBg, tint: COLORS.green },
+    { key: 'sales', label: 'Total Sales', value: totals.sales, emoji: '💰', bg: COLORS.greenBg, tint: COLORS.green },
     // Commission isn't recorded anywhere in the app yet, so there is nothing to total
     { key: 'commission', label: 'Commission', value: '—', emoji: '🎯', bg: COLORS.purpleBg, tint: COLORS.purple },
-    { key: 'pending', label: 'Pending Payments', value: money(totals.pending), emoji: '⏳', bg: COLORS.orangeBg, tint: COLORS.orange },
+    { key: 'pending', label: 'Pending Payments', value: totals.pending, emoji: '⏳', bg: COLORS.orangeBg, tint: COLORS.orange },
   ];
 
   const openPicker = () => {
@@ -207,7 +207,7 @@ export default function DashboardScreen({
               <View style={[styles.summaryIconWrap, { backgroundColor: card.bg }]}>
                 <Text style={styles.summaryIconEmoji}>{card.emoji}</Text>
               </View>
-              <Text style={styles.summaryValue}>{card.value}</Text>
+              <CountUp style={styles.summaryValue} value={card.value} format={money} />
               <Text style={styles.summaryLabel}>{card.label}</Text>
             </View>
           ))}
@@ -216,16 +216,16 @@ export default function DashboardScreen({
         {/* Quick Actions */}
         <Text style={[styles.sectionTitle, styles.sectionSpacing]}>Quick Actions</Text>
         <View style={styles.actionsGrid}>
-          {QUICK_ACTIONS.map((action) => (
+          {QUICK_ACTIONS.map((action, i) => (
             <TouchableOpacity
               key={action.key}
               style={styles.actionCard}
               activeOpacity={0.7}
               onPress={() => onQuickAction && onQuickAction(action.key)}
             >
-              <View style={[styles.actionIconWrap, { backgroundColor: action.bg }]}>
+              <PopIn delay={200 + i * 60} style={[styles.actionIconWrap, { backgroundColor: action.bg }]}>
                 <Text style={styles.actionIconEmoji}>{action.emoji}</Text>
-              </View>
+              </PopIn>
               <Text style={styles.actionLabel}>{action.label}</Text>
             </TouchableOpacity>
           ))}
@@ -270,7 +270,7 @@ export default function DashboardScreen({
       {/* Business Summary period picker */}
       <Modal visible={pickerVisible} transparent animationType="fade" onRequestClose={() => setPickerVisible(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setPickerVisible(false)}>
-          <Pressable style={styles.modalCard} onPress={() => {}}>
+          <AnimatedPressable entering={ZoomIn.duration(220)} style={styles.modalCard} onPress={() => {}}>
             <Text style={styles.modalTitle}>Show summary for</Text>
             {PERIOD_OPTIONS.map((opt) => {
               const selected = opt.key === 'custom' ? showCustom : !showCustom && period === opt.key;
@@ -309,7 +309,7 @@ export default function DashboardScreen({
                 </TouchableOpacity>
               </View>
             ) : null}
-          </Pressable>
+          </AnimatedPressable>
         </Pressable>
       </Modal>
 

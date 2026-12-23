@@ -2,13 +2,12 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  ScrollView,
   ActivityIndicator,
 } from 'react-native';
+import { PopIn, ScrollView, TouchableOpacity } from '../components/motion';
 
 const COLORS = {
   navy: '#1B2559',
@@ -104,9 +103,9 @@ export default function CategoryRoleScreen({ navigation = null, onBack, onFinish
                 onPress={() => toggleCategory(cat.key)}
               >
                 {selected ? (
-                  <View style={styles.checkBadge}>
+                  <PopIn style={styles.checkBadge}>
                     <Text style={styles.checkBadgeText}>✓</Text>
-                  </View>
+                  </PopIn>
                 ) : null}
                 <Text style={styles.categoryEmoji}>{cat.emoji}</Text>
                 <Text style={styles.categoryLabel}>{cat.label}</Text>
@@ -127,7 +126,7 @@ export default function CategoryRoleScreen({ navigation = null, onBack, onFinish
               onPress={() => handleRoleSelect(r)}
             >
               <View style={styles.radioOuter}>
-                {role === r ? <View style={styles.radioInner} /> : null}
+                {role === r ? <PopIn style={styles.radioInner} /> : null}
               </View>
               <Text style={styles.radioLabel}>{r}</Text>
             </TouchableOpacity>

@@ -2,13 +2,12 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  FlatList,
   Alert,
 } from 'react-native';
+import { FlatList, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
 import { dataStore } from '../app/utils/dataStore';
 
