@@ -43,7 +43,7 @@ export default function MenuDrawer({ visible, name, subtitle, onClose, onSelect 
                 <Text style={styles.avatarText}>{initialOf(name)}</Text>
               </View>
               <View style={styles.headerText}>
-                <Text style={styles.name} numberOfLines={1}>{name || 'Commission Agent'}</Text>
+                <Text style={styles.name} numberOfLines={1}>{name || 'Biyar'}</Text>
                 {subtitle ? <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text> : null}
               </View>
               <TouchableOpacity onPress={onClose} style={styles.closeButton} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>

@@ -11,7 +11,6 @@ import CategoryRoleScreen from '../screens/CategoryRoleScreen';
 import CreateAccountScreen from '../screens/CreateAccountScreen';
 import LoginScreen from '../screens/LoginScreen';
 import SetupCompleteScreen from '../screens/SetupCompleteScreen';
-import SignInScreen from '../screens/SignInScreen';
 
 // Main app - tabs
 import DashboardScreen from '../screens/DashboardScreen';
@@ -42,13 +41,14 @@ import RecordsBrowser from '../screens/records/RecordsBrowser';
 
 export default function App() {
   // ---- Onboarding state ----
-  // 'welcome' | 'signin' | 'createAccount' | 'businessDetails' | 'categoryRole' | 'setupComplete' | 'app'
+  // 'welcome' (login) | 'createAccount' | 'businessDetails' | 'categoryRole' | 'setupComplete' | 'app'
   const [screen, setScreen] = useState('welcome');
   const [history, setHistory] = useState([]);
   const [mobile, setMobile] = useState('');
   const [userName, setUserName] = useState('');
   const [profile, setProfile] = useState(null); // { name, mobile, email, businessName, businessType, city, state, address, gstin, pan, categories, role }
   const [loginEmail, setLoginEmail] = useState(''); // prefills the business email during setup
+  const [loginNotice, setLoginNotice] = useState(''); // shown in the login card, e.g. "confirm your email"
 
   // ---- Main app state ----
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'invoices' | 'parties' | 'payments' | 'profile'
@@ -232,20 +232,20 @@ export default function App() {
   }
 
   if (screen === 'welcome') {
-    return <LoginScreen onLoginPress={() => go('signin')} onCreateAccountPress={() => go('createAccount')} />;
-  }
-
-  if (screen === 'signin') {
     return (
-      <SignInScreen
-        onBack={goBack}
+      <LoginScreen
+        initialEmail={loginEmail}
+        notice={loginNotice}
         onLogin={async (email, password) => {
-          const session = await signInWithPassword(email, password); // errors show on the sign-in screen
+          const session = await signInWithPassword(email, password); // errors show in the login card
+          setLoginNotice('');
           setDbSession(session);
           await enterAfterLogin(session.user);
         }}
-        onGoogleSignIn={() => console.log('Google sign-in tapped')}
-        onSignUp={() => go('createAccount')}
+        onCreateAccountPress={() => {
+          setLoginNotice('');
+          go('createAccount');
+        }}
       />
     );
   }
@@ -258,19 +258,16 @@ export default function App() {
           const session = await signUpWithPassword(details); // errors show on the create-account screen
           if (!session) {
             // "Confirm email" is on in Supabase: no JWT until the emailed link is opened
-            Alert.alert('Confirm your email', `We sent a link to ${details.email}. Open it, then log in.`);
-            setHistory(['welcome']);
-            setScreen('signin');
+            setLoginEmail(details.email);
+            setLoginNotice(`We sent a link to ${details.email}. Open it to confirm your email, then log in.`);
+            resetTo('welcome');
             return;
           }
           setDbSession(session);
           setLoginEmail(details.email);
           resetTo('businessDetails'); // a new login has no company yet: set it up next
         }}
-        onLoginPress={() => {
-          setHistory(['welcome']);
-          setScreen('signin');
-        }}
+        onLoginPress={() => resetTo('welcome')}
       />
     );
   }
