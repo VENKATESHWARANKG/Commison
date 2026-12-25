@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -12,6 +12,7 @@ import {
 import { ScrollView, TouchableOpacity } from '../components/motion';
 import { GSTIN_REGEX } from '../app/utils/validators';
 import DropdownField from '../components/DropdownField';
+import { INDIAN_STATES, districtOptions } from '../data/indiaLocations';
 
 const COLORS = {
   navy: '#1B2559',
@@ -31,17 +32,14 @@ const MOBILE_REGEX = /^[0-9]{10}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 
-const EMPTY_ERRORS = { businessName: '', city: '', state: '', contactName: '', mobile: '', email: '', gstin: '', pan: '' };
-
-// Replace with your real data source (API, static list per country, etc.)
-const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Chennai', 'Hyderabad', 'Pune', 'Kolkata'];
-const STATES = ['Karnataka', 'Maharashtra', 'Delhi', 'Tamil Nadu', 'Telangana', 'West Bengal'];
+const EMPTY_ERRORS = { businessName: '', state: '', district: '', city: '', contactName: '', mobile: '', email: '', gstin: '', pan: '' };
 
 export default function BusinessDetailsScreen({ navigation = null, onBack, onContinue, initialEmail = '' }) {
   const [businessName, setBusinessName] = useState('');
   const [businessType, setBusinessType] = useState('Commission Agent');
-  const [city, setCity] = useState('');
   const [state, setState] = useState('');
+  const [district, setDistrict] = useState('');
+  const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
   const [contactName, setContactName] = useState('');
   const [mobile, setMobile] = useState('');
@@ -49,6 +47,16 @@ export default function BusinessDetailsScreen({ navigation = null, onBack, onCon
   const [gstin, setGstin] = useState('');
   const [pan, setPan] = useState('');
   const [errors, setErrors] = useState(EMPTY_ERRORS);
+
+  const districts = useMemo(() => districtOptions(state), [state]);
+  const selectState = (v) => {
+    if (v === state) return;
+    const options = districtOptions(v);
+    setState(v);
+    // The old district belongs to another state. Places with a single district (e.g. Chandigarh) are filled in.
+    setDistrict(options.length === 1 ? options[0].value : '');
+    setErrors((e) => ({ ...e, state: '', district: '' }));
+  };
 
   // Updates a field and clears its error
   const field = (setter, key, clean = (v) => v) => (text) => {
@@ -65,8 +73,9 @@ export default function BusinessDetailsScreen({ navigation = null, onBack, onCon
   const validate = () => {
     const next = { ...EMPTY_ERRORS };
     if (!businessName.trim()) next.businessName = 'Business name is required';
-    if (!city) next.city = 'Select a city';
     if (!state) next.state = 'Select a state';
+    if (!district) next.district = 'Select a district';
+    if (!city.trim()) next.city = 'City or town is required';
 
     const name = contactName.trim();
     if (!name) next.contactName = 'Contact person is required';
@@ -90,7 +99,8 @@ export default function BusinessDetailsScreen({ navigation = null, onBack, onCon
       onContinue({
         businessName: businessName.trim(),
         businessType,
-        city,
+        city: city.trim(),
+        district,
         state,
         address: address.trim(),
         contactName: contactName.trim(),
@@ -178,31 +188,37 @@ export default function BusinessDetailsScreen({ navigation = null, onBack, onCon
           <View style={styles.locationRow}>
             <View style={styles.locationField}>
               <DropdownField
-                value={city}
-                options={CITIES}
-                allowCustom
-                title="Select City"
-                placeholder="Select city"
-                error={errors.city}
-                onSelect={(v) => { setCity(v); if (errors.city) setErrors((e) => ({ ...e, city: '' })); }}
+                value={state}
+                options={INDIAN_STATES}
+                title="Select State"
+                placeholder="Select state"
+                searchPlaceholder="Search state…"
+                error={errors.state}
+                onSelect={selectState}
               />
-              {errors.city ? <Text style={styles.errorText}>{errors.city}</Text> : null}
+              {errors.state ? <Text style={styles.errorText}>{errors.state}</Text> : null}
             </View>
             <View style={styles.locationGap} />
             <View style={styles.locationField}>
               <DropdownField
-                value={state}
-                options={STATES}
+                value={district}
+                options={districts}
                 allowCustom
-                title="Select State"
-                placeholder="Select state"
-                error={errors.state}
-                onSelect={(v) => { setState(v); if (errors.state) setErrors((e) => ({ ...e, state: '' })); }}
+                disabled={!state}
+                title={`Select District in ${state}`}
+                placeholder="Select district"
+                searchPlaceholder="Search district…"
+                error={errors.district}
+                onSelect={field(setDistrict, 'district')}
               />
-              {errors.state ? <Text style={styles.errorText}>{errors.state}</Text> : null}
+              {errors.district ? <Text style={styles.errorText}>{errors.district}</Text> : null}
             </View>
           </View>
 
+          {input({
+            label: 'City / Town', icon: '🏙️', value: city, error: errors.city,
+            onChangeText: field(setCity, 'city'), placeholder: 'Enter city or town', autoCapitalize: 'words', maxLength: 100,
+          })}
           {input({ label: 'Address (optional)', icon: '📍', value: address, onChangeText: setAddress, placeholder: 'Street, area' })}
 
           {/* Contact Details */}

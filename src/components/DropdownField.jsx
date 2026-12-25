@@ -25,6 +25,7 @@ export default function DropdownField({
   error,
   allowCustom = false,
   multiple = false,
+  disabled = false,
   searchPlaceholder = 'Search…',
 }) {
   const [open, setOpen] = useState(false);
@@ -65,7 +66,8 @@ export default function DropdownField({
   return (
     <View>
       <TouchableOpacity
-        style={[styles.field, error ? styles.fieldError : null]}
+        style={[styles.field, error ? styles.fieldError : null, disabled ? styles.fieldDisabled : null]}
+        disabled={disabled}
         onPress={() => setOpen(true)}
         activeOpacity={0.7}
       >
@@ -153,6 +155,7 @@ const styles = StyleSheet.create({
     height: 52,
   },
   fieldError: { borderColor: COLORS.red },
+  fieldDisabled: { opacity: 0.6 },
   placeholderText: { flex: 1, fontSize: 15, color: COLORS.lightGray },
   valueText: { flex: 1, fontSize: 15, color: COLORS.navy, fontWeight: '600' },
   chevron: { fontSize: 14, color: COLORS.gray, marginLeft: 8 },

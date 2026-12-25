@@ -125,6 +125,12 @@ export async function createCompany(p) {
       member_role: p.role || null,
     },
   }), 'create the company');
+  // The company table has no district, so it goes on the head-office branch. If this fails, finishing setup
+  // again is safe: create_company returns the company made above.
+  if (p.district) {
+    check(await db().from('branch').update({ district: p.district })
+      .eq('company_id', company.company_id).eq('is_head_office', true), 'save the district');
+  }
   ctx = null;
   return company;
 }
