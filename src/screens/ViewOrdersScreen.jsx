@@ -2,33 +2,39 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  FlatList,
   Alert,
 } from 'react-native';
+import { FlatList, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
+import { inYear } from '../app/utils/periods';
+import FinancialYearBar, { useFinancialYear } from '../components/FinancialYear';
+import { yearLabel } from '../lib/financialYear';
 import { dataStore } from '../app/utils/dataStore';
 
-const FILTERS = ['All', 'Sales Order', 'Purchase Order'];
+const FILTERS = ['All', 'Sales Order', 'Purchase Order', 'Transfer Order'];
 
 function toOrderRow(record) {
   return {
     id: record.id,
     type: record.orderType,
-    party: record.party,
+    party: record.side === 'transfer' ? `${record.seller} → ${record.buyer}` : record.party,
     orderDate: record.orderDate,
     deliveryDate: record.deliveryDate,
-    itemCount: (record.items || []).length,
+    itemsText: record.hasItems === false ? 'Lump sum' : `${record.items.length} item${record.items.length === 1 ? '' : 's'}`,
+    lines: (record.items || []).map((it) => ({
+      name: [it.itemGroup, it.description, it.color].filter(Boolean).join(' · '),
+      qty: `${it.quantity}${it.unit ? ` ${it.unit}` : ''} × ₹ ${it.rate.toLocaleString('en-IN')}`,
+    })),
     amount: `₹ ${(Number(record.amount) || 0).toLocaleString('en-IN')}`,
     status: record.status || 'Pending',
   };
 }
 
 function TypeBadge({ type }) {
-  const isSales = type === 'Sales Order';
+  const isSales = type !== 'Purchase Order'; // a transfer is a sale to the buyer too
   return (
     <View style={[styles.badge, isSales ? styles.badgeSales : styles.badgePurchase]}>
       <Text style={[styles.badgeText, isSales ? styles.badgeTextSales : styles.badgeTextPurchase]}>{type}</Text>
@@ -37,6 +43,7 @@ function TypeBadge({ type }) {
 }
 
 export default function ViewOrdersScreen({ navigation = null, onBack, onAddOrder, onOrderPress }) {
+  const { year } = useFinancialYear();
   const [filter, setFilter] = useState('All');
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -76,7 +83,7 @@ export default function ViewOrdersScreen({ navigation = null, onBack, onAddOrder
     ]);
   };
 
-  const filtered = useMemo(() => orders.filter((o) => filter === 'All' || o.type === filter), [orders, filter]);
+  const filtered = useMemo(() => orders.filter((o) => (filter === 'All' || o.type === filter) && inYear({ date: o.orderDate }, year)), [orders, filter, year]);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -91,6 +98,8 @@ export default function ViewOrdersScreen({ navigation = null, onBack, onAddOrder
           <Text style={styles.addIcon}>➕</Text>
         </TouchableOpacity>
       </View>
+
+      <FinancialYearBar />
 
       <View style={styles.filterRow}>
         {FILTERS.map((f) => (
@@ -123,16 +132,22 @@ export default function ViewOrdersScreen({ navigation = null, onBack, onAddOrder
                 <TypeBadge type={item.type} />
               </View>
               <Text style={styles.partyText}>{item.party}</Text>
+              {item.lines.map((line, i) => (
+                <View key={i} style={styles.lineRow}>
+                  <Text style={styles.lineName}>{line.name}</Text>
+                  <Text style={styles.lineQty}>{line.qty}</Text>
+                </View>
+              ))}
               <View style={styles.bottomRow}>
                 <Text style={styles.metaText}>
-                  {item.itemCount} item{item.itemCount === 1 ? '' : 's'} · Delivery {item.deliveryDate}
+                  {item.itemsText} · Delivery {item.deliveryDate}
                 </Text>
                 <Text style={styles.amountText}>{item.amount}</Text>
               </View>
               <Text style={styles.statusText}>{item.status} · Ordered {item.orderDate}</Text>
             </TouchableOpacity>
           )}
-          ListEmptyComponent={<Text style={styles.emptyText}>No orders yet — tap ➕ to create one</Text>}
+          ListEmptyComponent={<Text style={styles.emptyText}>No orders found · {yearLabel(year)}. Tap ➕ to create one.</Text>}
           ListHeaderComponent={filtered.length > 0 ? <Text style={styles.hintText}>Long-press an order to delete it</Text> : null}
         />
       )}
@@ -156,7 +171,7 @@ const styles = StyleSheet.create({
   backArrow: { fontSize: 22, color: COLORS.navy },
   addIcon: { fontSize: 16 },
   headerTitle: { fontSize: 16, fontWeight: '700', color: COLORS.navy },
-  filterRow: { flexDirection: 'row', paddingHorizontal: 20, paddingTop: 14, marginBottom: 8 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, paddingHorizontal: 20, paddingTop: 14, marginBottom: 8 },
   filterChip: {
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -173,6 +188,9 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   orderId: { fontSize: 14, fontWeight: '700', color: COLORS.navy },
   partyText: { fontSize: 13, color: COLORS.gray, marginBottom: 8 },
+  lineRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
+  lineName: { flex: 1, fontSize: 12, color: COLORS.navy, marginRight: 10 },
+  lineQty: { fontSize: 12, color: COLORS.gray },
   bottomRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   metaText: { fontSize: 12, color: COLORS.lightGray, flex: 1, marginRight: 8 },
   amountText: { fontSize: 14, fontWeight: '700', color: COLORS.navy },

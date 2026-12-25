@@ -3,15 +3,16 @@ import {
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  FlatList,
   Alert,
 } from 'react-native';
+import { FlatList, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
-import BottomTabBar from '../components/BottomTabBar';
+import { inYear } from '../app/utils/periods';
+import FinancialYearBar, { useFinancialYear } from '../components/FinancialYear';
+import { yearLabel } from '../lib/financialYear';
 import InvoiceBreakupModal from '../components/InvoiceBreakupModal';
 import { dataStore } from '../app/utils/dataStore';
 import { summarizeInvoices, getSide } from '../app/utils/invoiceHelpers';
@@ -55,12 +56,11 @@ function StatusBadge({ status }) {
 
 export default function InvoicesScreen({
   navigation = null,
-  showTabBar = true,
   onBack,
   onInvoicePress,
   onNewInvoice,
-  onTabPress,
 }) {
+  const { year } = useFinancialYear();
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [breakupInvoice, setBreakupInvoice] = useState(null);
@@ -92,9 +92,9 @@ export default function InvoicesScreen({
         !search ||
         inv.id.toLowerCase().includes(search.toLowerCase()) ||
         inv.name.toLowerCase().includes(search.toLowerCase());
-      return matchesFilter && matchesSearch;
+      return matchesFilter && matchesSearch && inYear(inv, year);
     });
-  }, [invoices, filter, search]);
+  }, [invoices, filter, search, year]);
 
   const handleBack = () => {
     if (onBack) return onBack();
@@ -141,6 +141,8 @@ export default function InvoicesScreen({
           <Text style={styles.addIcon}>➕</Text>
         </TouchableOpacity>
       </View>
+
+      <FinancialYearBar />
 
       <View style={styles.searchWrap}>
         <TextInput
@@ -195,12 +197,11 @@ export default function InvoicesScreen({
               </View>
             </TouchableOpacity>
           )}
-          ListEmptyComponent={<Text style={styles.emptyText}>No invoices found</Text>}
+          ListEmptyComponent={<Text style={styles.emptyText}>No invoices found · {yearLabel(year)}</Text>}
           ListHeaderComponent={filtered.length > 0 ? <Text style={styles.hintText}>Long-press an invoice to delete it</Text> : null}
         />
       )}
 
-      {showTabBar ? <BottomTabBar activeTab="invoices" onTabPress={onTabPress} /> : null}
 
       <InvoiceBreakupModal
         visible={!!breakupInvoice}

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TextInput, StyleSheet } from 'react-native';
+import { TouchableOpacity } from './motion';
 import { COLORS } from '../app/utils/theme';
 import { validateRequired, validateAmount } from '../app/utils/validators';
 import { dataStore } from '../app/utils/dataStore';
@@ -13,7 +14,7 @@ const money = (n) => `₹ ${Number(n).toLocaleString('en-IN', { maximumFractionD
 
 // Transfer Goods Return: goods the buyer sends back to the seller. It is an entry AGAINST EXISTING Transfer Goods
 // invoices (Transfer Goods itself creates a normal invoice) — it creates no invoice of its own.
-export default function TransferEntryForm({ onSave }) {
+export default function TransferEntryForm({ onSave, applyAgainst = 'single' }) {
   const word = 'Transfer Goods Return';
   const dateWord = 'Return Date';
   const prefix = 'TRR';
@@ -23,7 +24,7 @@ export default function TransferEntryForm({ onSave }) {
   const [refEdited, setRefEdited] = useState(false);
   const [seller, setSeller] = useState('');
   const [buyer, setBuyer] = useState('');
-  const [invoiceMode, setInvoiceMode] = useState('single'); // 'single' | 'multiple'
+  const [invoiceMode, setInvoiceMode] = useState(applyAgainst); // 'single' | 'multiple'
   const [selectedInvoice, setSelectedInvoice] = useState('');
   const [amount, setAmount] = useState('');
   const [allocations, setAllocations] = useState({}); // multiple: { [invoiceId]: 'amountString' }

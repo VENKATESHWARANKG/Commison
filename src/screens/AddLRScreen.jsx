@@ -5,14 +5,13 @@ import {
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { ScrollView, TouchableOpacity } from '../components/motion';
 import { dataStore } from '../app/utils/dataStore';
 import { getSide, isReturn, nextDocNumber, sameName } from '../app/utils/invoiceHelpers';
 import { COLORS } from '../app/utils/theme';
@@ -28,6 +27,13 @@ const PAID_BY = [
   { value: 'SUPPLIER', label: 'Seller' },
 ];
 
+// The seller and buyer an invoice's goods travel between (a sales invoice does not name the seller)
+const invoiceRoute = (r) => (getSide(r) === 'transfer' ? { from: r.seller, to: r.buyer } : { from: '', to: r.party });
+const fitsRoute = (r, from, to) => {
+  const route = invoiceRoute(r);
+  return (!to || sameName(route.to, to)) && (!from || !route.from || sameName(route.from, from));
+};
+
 export default function AddLRScreen({ onBack, onSave }) {
   const [typedNumber, setTypedNumber] = useState(null); // null = use the suggested number
   const [date, setDate] = useState(new Date());
@@ -35,7 +41,8 @@ export default function AddLRScreen({ onBack, onSave }) {
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [invoice, setInvoice] = useState('');
+  const [invoices, setInvoices] = useState([]); // numbers of the invoices clubbed on this LR
+  const [filled, setFilled] = useState({ from: false, to: false }); // filled in from an invoice, not by the person
   const [packages, setPackages] = useState('');
   const [freight, setFreight] = useState('');
   const [freightPaidBy, setFreightPaidBy] = useState('COMPANY');
@@ -47,14 +54,14 @@ export default function AddLRScreen({ onBack, onSave }) {
   useEffect(() => {
     let isMounted = true;
     (async () => {
-      const [lrs, transporters, sellers, buyers, invoices] = await Promise.all([
+      const [lrs, transporters, sellers, buyers, allInvoices] = await Promise.all([
         dataStore.lrs.getAll(),
         dataStore.transporters.getAll(),
         dataStore.sellers.getAll(),
         dataStore.buyers.getAll(),
         dataStore.invoices.getAll(),
       ]);
-      if (isMounted) setData({ lrs, transporters, sellers, buyers, invoices });
+      if (isMounted) setData({ lrs, transporters, sellers, buyers, invoices: allInvoices });
     })();
     return () => { isMounted = false; };
   }, []);
@@ -68,16 +75,52 @@ export default function AddLRScreen({ onBack, onSave }) {
     return t ? t.vehicles : [];
   }, [data.transporters, transporter]);
 
-  // Invoices to the chosen buyer (sales or transfer goods), to note which bill the goods travel on
-  const invoiceOptions = useMemo(() => data.invoices
-    .filter((r) => !isReturn(r))
-    .filter((r) => {
-      const side = getSide(r);
-      return (side === 'sales' && sameName(r.party, to)) || (side === 'transfer' && sameName(r.buyer, to));
-    })
-    .map((r) => ({ value: r.id, label: r.id, description: `${r.date} · ₹ ${Number(r.amount).toLocaleString('en-IN')}` })), [data.invoices, to]);
+  // Sales and transfer goods invoices that can travel on this LR: all of them until a seller or buyer is chosen
+  const clubbable = useMemo(() => data.invoices.filter((r) => !isReturn(r) && getSide(r) !== 'purchase' && invoiceRoute(r).to), [data.invoices]);
+  const invoiceOptions = useMemo(() => clubbable
+    .filter((r) => fitsRoute(r, from, to))
+    .map((r) => {
+      const route = invoiceRoute(r);
+      const usedOn = data.lrs.filter((l) => l.invoices.includes(r.id)).map((l) => l.id);
+      return {
+        value: r.id,
+        label: r.id,
+        description: [
+          route.from ? `${route.from} → ${route.to}` : route.to,
+          r.date,
+          `₹ ${Number(r.amount).toLocaleString('en-IN')}`,
+          usedOn.length ? `Already on ${usedOn.join(', ')}` : '',
+        ].filter(Boolean).join(' · '),
+      };
+    }), [clubbable, data.lrs, from, to]);
 
   const clearError = (f) => setErrors((e) => ({ ...e, [f]: '' }));
+
+  // Adds or removes an invoice. The first one fills in the buyer (and seller), so the rest must match them.
+  const toggleInvoice = (id) => {
+    const next = invoices.includes(id) ? invoices.filter((x) => x !== id) : [...invoices, id];
+    setInvoices(next);
+    const routes = clubbable.filter((r) => next.includes(r.id)).map(invoiceRoute);
+    const nowFilled = { ...filled };
+    [['from', from, setFrom], ['to', to, setTo]].forEach(([field, current, setField]) => {
+      if (current && !filled[field]) return; // chosen by the person
+      const name = routes.map((route) => route[field]).find(Boolean) || '';
+      setField(name);
+      nowFilled[field] = !!name;
+      if (name) clearError(field);
+    });
+    setFilled(nowFilled);
+  };
+
+  // Choosing a seller or buyer by hand drops the invoices that do not belong to them
+  const chooseParty = (field, name) => {
+    if (field === 'from') setFrom(name);
+    else setTo(name);
+    setFilled((f) => ({ ...f, [field]: false }));
+    const route = { from, to, [field]: name };
+    setInvoices((ids) => ids.filter((id) => clubbable.some((r) => r.id === id && fitsRoute(r, route.from, route.to))));
+    clearError(field);
+  };
 
   const handleSave = () => {
     const next = {
@@ -97,7 +140,7 @@ export default function AddLRScreen({ onBack, onSave }) {
         vehicleNumber: vehicleNumber.trim().toUpperCase(),
         from: from.trim(),
         to: to.trim(),
-        invoice,
+        invoices,
         packages: packages.trim(),
         freight: Number(freight) || 0,
         freightPaidBy,
@@ -136,6 +179,17 @@ export default function AddLRScreen({ onBack, onSave }) {
           <Text style={[styles.label, styles.labelSpacing]}>Date</Text>
           <DateField value={date} onChange={setDate} maximumDate={new Date()} />
 
+          <Text style={[styles.label, styles.labelSpacing]}>Club with Invoices (optional)</Text>
+          <DropdownField
+            multiple
+            value={invoices}
+            options={invoiceOptions}
+            title="Select Invoices"
+            placeholder={invoiceOptions.length || !(from || to) ? 'Select one or more invoices' : 'No invoices for this seller and buyer'}
+            searchPlaceholder="Search invoice number or party…"
+            onSelect={toggleInvoice}
+          />
+
           <Text style={[styles.label, styles.labelSpacing]}>Transporter (optional)</Text>
           <DropdownField
             value={transporter}
@@ -163,7 +217,7 @@ export default function AddLRScreen({ onBack, onSave }) {
             title="Select Seller"
             placeholder="Select or search a seller"
             error={errors.from}
-            onSelect={(v) => { setFrom(v); clearError('from'); }}
+            onSelect={(v) => chooseParty('from', v)}
           />
           {errors.from ? <Text style={styles.errorText}>{errors.from}</Text> : null}
 
@@ -175,16 +229,9 @@ export default function AddLRScreen({ onBack, onSave }) {
             title="Select Buyer"
             placeholder="Select or search a buyer"
             error={errors.to}
-            onSelect={(v) => { setTo(v); setInvoice(''); clearError('to'); }}
+            onSelect={(v) => chooseParty('to', v)}
           />
           {errors.to ? <Text style={styles.errorText}>{errors.to}</Text> : null}
-
-          {invoiceOptions.length ? (
-            <>
-              <Text style={[styles.label, styles.labelSpacing]}>Against Invoice (optional)</Text>
-              <DropdownField value={invoice} options={invoiceOptions} title="Invoice" placeholder="Select the invoice" onSelect={setInvoice} />
-            </>
-          ) : null}
 
           <View style={styles.twoCol}>
             <View style={styles.col}>

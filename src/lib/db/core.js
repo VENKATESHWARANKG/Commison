@@ -31,7 +31,7 @@ export function check({ data, error }, what) {
       throw new Error(`Can't ${what}: other records still point to it. Delete those first.`);
     }
     if (error.code === '23505') throw new Error(`Can't ${what}: that number or name is already used.`);
-    throw new Error(`Can't ${what}: ${error.message}`);
+    throw Object.assign(new Error(`Can't ${what}: ${error.message}`), { code: error.code });
   }
   return data;
 }
@@ -127,6 +127,17 @@ export async function createCompany(p) {
   }), 'create the company');
   ctx = null;
   return company;
+}
+
+// Invoice and Order Settings live on the company row, so every device of the company shares them
+const SETTINGS_FILES = { invoice_settings: '20261225000200_invoice_settings.sql', order_settings: '20261225000300_order_settings.sql' };
+export async function saveCompanySettings(companyId, column, settings) {
+  const { data, error } = await db().from('company').update({ [column]: settings }).eq('company_id', companyId).select('company_id');
+  if (error?.code === 'PGRST204') {
+    throw new Error(`Your database has no place for these settings yet. Run supabase/migrations/${SETTINGS_FILES[column]} in Supabase, then try again.`);
+  }
+  check({ data, error }, 'save the settings');
+  if (!data.length) throw new Error("Can't save the settings: your company was not found.");
 }
 
 async function buildWorkspace() {
@@ -252,6 +263,7 @@ export async function ensureParty(name, role, details = {}) {
     mobile_number: details.mobile || '',
     email: details.email || null,
     tax_number: details.gst || null,
+    credit_days: Number(details.creditDays) || 0,
     default_invoice_type: role === 'CUSTOMER' ? 'WHOLESALE' : null,
     ledger_id: ledger.ledger_id,
     home_branch_id: w.branchId,
@@ -274,25 +286,145 @@ export async function partyLedgerId(party, role) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Items: invoice lines are typed as free text; each distinct name becomes an item row
+// Items: each belongs to an item group (product_category) and has colours, a unit and a usual rate.
+// An item typed on an order or invoice line that isn't in the list yet is added to it.
 // ------------------------------------------------------------------------------------------------
-export async function ensureItem(name, isService = false) {
+async function itemData(refresh = false) {
   const w = await workspace();
-  if (!w.items) {
-    w.items = new Map((await selectAll('item', 'item_id,item_name,item_code,item_type', (q) => q.eq('company_id', w.companyId))).map((i) => [lower(i.item_name), i]));
+  if (!w.items || refresh) {
+    const by = (q) => q.eq('company_id', w.companyId);
+    const [rows, groups, units] = await Promise.all([
+      selectAll('item', '*', (q) => by(q).order('item_id')),
+      selectAll('product_category', 'product_category_id,category_name', by),
+      selectAll('unit', 'unit_id,unit_code', by),
+    ]);
+    w.items = {
+      rows,
+      groups: new Map(groups.map((g) => [lower(g.category_name), g])),
+      units: new Map(units.map((u) => [lower(u.unit_code), u])),
+    };
   }
-  const key = lower(name) || 'item';
-  if (w.items.has(key)) return w.items.get(key);
-  const max = [...w.items.values()].reduce((hi, i) => {
+  return w.items;
+}
+export const loadItemData = () => itemData(true);
+
+export async function ensureItemGroup(name) {
+  const w = await workspace();
+  const { groups } = await itemData();
+  const key = lower(name);
+  if (!key) return null;
+  if (!groups.has(key)) {
+    groups.set(key, await insertOne('product_category', { company_id: w.companyId, category_name: String(name).trim() }, `save the item group ${name}`));
+  }
+  return groups.get(key);
+}
+
+export async function ensureUnit(code) {
+  const w = await workspace();
+  const { units } = await itemData();
+  const key = lower(code);
+  if (!key) return null;
+  if (!units.has(key)) {
+    const name = String(code).trim();
+    units.set(key, await insertOne('unit', { company_id: w.companyId, unit_code: name, unit_name: name }, `save the unit ${name}`));
+  }
+  return units.get(key);
+}
+
+// Colours (and units on returns) need the columns of 20261225000400_items.sql. Checked before anything is saved,
+// so a missing column never leaves an invoice without its items.
+let hasItemDetails = false;
+export async function requireItemDetails() {
+  if (hasItemDetails) return;
+  const { error } = await db().from('sales_return_item').select('color,unit_id').limit(1);
+  if (error?.code === '42703' || error?.code === 'PGRST204') {
+    throw new Error('Your database needs an update before item colours and units can be saved. Run supabase/migrations/20261225000400_items.sql in Supabase, then save again.');
+  }
+  check({ error }, 'check the item columns');
+  hasItemDetails = true;
+}
+
+export async function insertItem(item, isService = false) {
+  const w = await workspace();
+  const data = await itemData();
+  const max = data.rows.reduce((hi, i) => {
     const n = parseInt(String(i.item_code).replace(/^IT-/, ''), 10);
     return Number.isNaN(n) ? hi : Math.max(hi, n);
   }, 0);
   const row = await insertOne('item', {
     company_id: w.companyId, item_code: `IT-${String(max + 1).padStart(4, '0')}`,
-    item_name: String(name).trim() || 'Item', item_type: isService ? 'SERVICE' : 'TRADING', unit_id: w.unitId,
-  }, `save the item ${name}`);
-  w.items.set(key, row);
+    item_name: String(item.name || '').trim() || 'Item', item_type: isService ? 'SERVICE' : 'TRADING',
+    product_category_id: (await ensureItemGroup(item.group))?.product_category_id ?? null,
+    unit_id: (await ensureUnit(item.unit))?.unit_id ?? w.unitId,
+    retail_rate: Number(item.rate) || 0,
+    ...(item.colors?.length ? { colors: item.colors } : {}),
+  }, `save the item ${item.name}`);
+  data.rows.push(row);
   return row;
+}
+
+// The saved item with this name: in the given group, or (no group given) preferring one without a group
+async function findItem(name, group, isService = false) {
+  const { rows, groups } = await itemData();
+  const key = lower(name) || 'item';
+  const same = rows.filter((i) => lower(i.item_name) === key && (i.item_type === 'SERVICE') === isService);
+  if (lower(group)) {
+    const g = groups.get(lower(group));
+    return (g && same.find((i) => i.product_category_id === g.product_category_id)) || null;
+  }
+  return same.find((i) => !i.product_category_id) || same[0] || null;
+}
+
+async function ensureItem(line, isService) {
+  const color = String(line.color || '').trim();
+  const found = await findItem(line.description, line.itemGroup, isService);
+  if (!found) {
+    return insertItem({ name: line.description, group: line.itemGroup, unit: line.unit, rate: isService ? 0 : line.rate, colors: color ? [color] : [] }, isService);
+  }
+  const colors = found.colors || [];
+  if (color && !colors.some((c) => lower(c) === lower(color))) {
+    // A new colour of a known item: offer it next time
+    found.colors = [...colors, color];
+    check(await db().from('item').update({ colors: found.colors }).eq('item_id', found.item_id), `save the colour ${color}`);
+  }
+  return found;
+}
+
+// item_id, unit_id and color for each line of an order, invoice or return. `onReturn`: a return's lines
+export async function itemColumns(lines, { isService = false, onReturn = false } = {}) {
+  if (isService) {
+    const out = [];
+    for (const line of lines) out.push({ item_id: (await ensureItem(line, true)).item_id });
+    return out;
+  }
+  const colored = lines.some((l) => l.color);
+  const withUnit = !onReturn || lines.some((l) => l.unit);
+  if (colored || (onReturn && withUnit)) await requireItemDetails();
+  const out = [];
+  for (const line of lines) {
+    out.push({
+      item_id: (await ensureItem(line, false)).item_id,
+      ...(withUnit ? { unit_id: (await ensureUnit(line.unit))?.unit_id ?? null } : {}),
+      ...(colored ? { color: String(line.color || '').trim() || null } : {}),
+    });
+  }
+  return out;
+}
+
+// Reads those columns back: (line row) -> { description, itemGroup, color, unit }
+export function itemReader(items, groups, units) {
+  const itemById = new Map(items.map((i) => [i.item_id, i]));
+  const groupName = new Map(groups.map((g) => [g.product_category_id, g.category_name]));
+  const unitCode = new Map(units.map((u) => [u.unit_id, u.unit_code]));
+  return (line) => {
+    const item = itemById.get(line.item_id);
+    return {
+      description: item?.item_name || '',
+      itemGroup: groupName.get(item?.product_category_id) || '',
+      color: line.color || '',
+      unit: unitCode.get(line.unit_id) || '',
+    };
+  };
 }
 
 // ------------------------------------------------------------------------------------------------

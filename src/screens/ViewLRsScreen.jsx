@@ -2,15 +2,17 @@ import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  FlatList,
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { FlatList, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
+import { inYear } from '../app/utils/periods';
+import FinancialYearBar, { useFinancialYear } from '../components/FinancialYear';
+import { yearLabel } from '../lib/financialYear';
 import { dataStore } from '../app/utils/dataStore';
 
 
@@ -27,6 +29,7 @@ function StatusPill({ status }) {
 
 // LRs are loaded from the database (shipment table) every time this screen opens
 export default function ViewLRsScreen({ navigation = null, onBack, onLRPress, onAddLR }) {
+  const { year } = useFinancialYear();
   const [lrs, setLrs] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -50,7 +53,7 @@ export default function ViewLRsScreen({ navigation = null, onBack, onLRPress, on
       item.vehicleNumber ? `Vehicle: ${item.vehicleNumber}` : '',
       item.packages ? `Packages: ${item.packages}` : '',
       item.freight ? `Freight: ₹ ${Number(item.freight).toLocaleString('en-IN')}` : '',
-      item.invoice ? `Invoice: ${item.invoice}` : '',
+      item.invoices.length ? `Invoices: ${item.invoices.join(', ')}` : '',
       item.notes ? `Notes: ${item.notes}` : '',
     ].filter(Boolean);
     Alert.alert(`${item.id} · ${item.status}`, lines.join('\n'), [
@@ -89,8 +92,10 @@ export default function ViewLRsScreen({ navigation = null, onBack, onLRPress, on
         </TouchableOpacity>
       </View>
 
+      <FinancialYearBar />
+
       <FlatList
-        data={lrs}
+        data={lrs.filter((lr) => inYear(lr, year))}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         renderItem={({ item }) => (
@@ -106,6 +111,7 @@ export default function ViewLRsScreen({ navigation = null, onBack, onLRPress, on
             <Text style={styles.transporterText}>
               {[item.transporter, item.vehicleNumber].filter(Boolean).join(' · ') || 'No transporter'}
             </Text>
+            {item.invoices.length ? <Text style={styles.invoicesText}>Invoices: {item.invoices.join(', ')}</Text> : null}
             <View style={styles.routeRow}>
               <Text style={styles.routeText}>{item.from}</Text>
               <Text style={styles.routeArrow}>→</Text>
@@ -115,7 +121,7 @@ export default function ViewLRsScreen({ navigation = null, onBack, onLRPress, on
           </TouchableOpacity>
         )}
         ListEmptyComponent={
-          loading ? <ActivityIndicator style={{ marginTop: 32 }} color={COLORS.navy} /> : <Text style={styles.emptyText}>{"No LR's recorded yet. Tap ➕ to add one."}</Text>
+          loading ? <ActivityIndicator style={{ marginTop: 32 }} color={COLORS.navy} /> : <Text style={styles.emptyText}>{`No LR's found · ${yearLabel(year)}. Tap ➕ to add one.`}</Text>
         }
       />
     </SafeAreaView>
@@ -149,6 +155,7 @@ const styles = StyleSheet.create({
   lrTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   lrId: { fontSize: 14, fontWeight: '700', color: COLORS.navy },
   transporterText: { fontSize: 13, color: COLORS.gray, marginBottom: 10 },
+  invoicesText: { fontSize: 12, color: COLORS.navy, marginTop: -4, marginBottom: 10 },
   routeRow: { flexDirection: 'row', alignItems: 'center' },
   routeText: { fontSize: 13, color: COLORS.navy, fontWeight: '600' },
   routeArrow: { fontSize: 13, color: COLORS.lightGray, marginHorizontal: 8 },

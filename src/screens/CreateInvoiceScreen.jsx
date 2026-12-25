@@ -3,15 +3,14 @@ import {
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  ScrollView,
   KeyboardAvoidingView,
   Platform,
   Alert,
 } from 'react-native';
+import { ScrollView, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
 import { validateRequired, validateAmount } from '../app/utils/validators';
 import { dataStore } from '../app/utils/dataStore';
@@ -19,8 +18,12 @@ import { isReturn, getSide, nextDocNumber, sameName } from '../app/utils/invoice
 import DateField, { formatDate } from '../components/DateField';
 import DropdownField from '../components/DropdownField';
 import RadioGroup from '../components/RadioGroup';
+import OptionsCard from '../components/OptionsCard';
 import TransferEntryForm from '../components/TransferEntryForm';
+import { DEFAULT_INVOICE_SETTINGS, INVOICE_TYPES, enabledTypes } from '../lib/invoiceSettings';
+import { useItemList } from '../lib/itemList';
 import ItemsEditor, {
+  GST_RATES,
   createEmptyItem,
   itemsTotal,
   itemsTax,
@@ -28,54 +31,25 @@ import ItemsEditor, {
   serializeItems,
 } from '../components/ItemsEditor';
 
-const INVOICE_TYPE_OPTIONS = [
-  { value: 'Sales', label: 'Sales', description: 'Sell goods to a buyer' },
-  { value: 'Purchase', label: 'Purchase', description: 'Buy goods from a seller' },
-  { value: 'Return', label: 'Return', description: 'Sales return or purchase return' },
-  { value: 'Transfer Goods', label: 'Transfer Goods', description: 'Goods go directly from seller to buyer' },
-];
-const RETURN_TYPES = ['Sales Return', 'Purchase Return'];
-const RETURN_KINDS = [
-  { value: 'normal', label: 'Normal Return' },
-  { value: 'transfer', label: 'Transfer Goods Return' },
-];
-const PAYMENT_TYPES = ['Credit', 'Cash'];
 const CASH_BANK_GROUPS = ['Cash-in-Hand', 'Bank Accounts'];
-const TAX_KINDS = [
-  { value: 'tax', label: 'Tax Invoice' },
-  { value: 'nontax', label: 'Non-Taxable' },
-];
-const SUPPLY_TYPES = [
-  { value: 'intra', label: 'Within State' },
-  { value: 'inter', label: 'Other State' },
-];
-const ITEM_MODE_OPTIONS = [
-  { value: true, label: 'With Item Breakup' },
-  { value: false, label: 'Without Item Breakup' },
-];
-const MODE_OPTIONS = [
-  { value: true, label: 'With Invoice' },
-  { value: false, label: 'Without Invoice' },
-];
-const LUMP_GST_RATES = ['0', '5', '12', '18', '28'];
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const money = (n) =>
   `₹ ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 let entryCounter = 0;
-const newEntry = () => {
+const newEntry = (gstRate) => {
   entryCounter += 1;
   return {
     key: `entry-${Date.now()}-${entryCounter}`,
     number: '',
     numberEdited: false, // true once the person typed their own number
     originalInvoice: '', // returns only
-    items: [createEmptyItem()],
+    items: [createEmptyItem(gstRate)],
     itemErrors: [],
     lumpAmount: '',
     lumpDescription: '',
-    lumpTaxRate: '18',
+    lumpTaxRate: gstRate,
     date: new Date(),
     errors: {},
   };
@@ -100,22 +74,21 @@ function applySuggestions(list, records, prefix, start) {
   });
 }
 
-export default function CreateInvoiceScreen({ navigation = null, onBack, onSave }) {
-  const [invoiceType, setInvoiceType] = useState('Sales');
-  const [returnType, setReturnType] = useState('Sales Return');
-  const [returnKind, setReturnKind] = useState('normal'); // 'normal' | 'transfer'
-  const [paymentType, setPaymentType] = useState('Credit');
-  const [withInvoice, setWithInvoice] = useState(true); // false = unbilled entries (no invoice issued)
-  const [withItems, setWithItems] = useState(true); // false = one lump-sum amount per invoice
-  const [taxKind, setTaxKind] = useState('tax'); // 'tax' | 'nontax'
-  const [supplyType, setSupplyType] = useState('intra'); // 'intra' (CGST+SGST) | 'inter' (IGST)
+export default function CreateInvoiceScreen({ navigation = null, settings = DEFAULT_INVOICE_SETTINGS, onBack, onSave }) {
+  const typeOptions = enabledTypes(settings, INVOICE_TYPES); // types switched off in Invoice Settings are not offered
+  const [invoiceType, setInvoiceType] = useState(typeOptions[0].value);
+  // Starts from Invoice Settings; "Change" adjusts it for this invoice only
+  const [options, setOptions] = useState(settings[invoiceType]);
+  const { returnType, returnKind, paymentType, withInvoice, withItems, taxKind, supplyType, gstRate } = options;
+  const setOption = (patch) => setOptions((o) => ({ ...o, ...patch }));
   const [party, setParty] = useState('');
   const [account, setAccount] = useState('');
   const [seller, setSeller] = useState(''); // Transfer Goods: who the goods come from
   const [buyer, setBuyer] = useState(''); // Transfer Goods: who the goods go to
   const [errors, setErrors] = useState({});
-  const [entries, setEntries] = useState(() => [newEntry()]);
+  const [entries, setEntries] = useState(() => [newEntry(gstRate)]);
 
+  const catalog = useItemList();
   const [buyerNames, setBuyerNames] = useState([]);
   const [sellerNames, setSellerNames] = useState([]);
   const [invoiceRecords, setInvoiceRecords] = useState([]);
@@ -170,13 +143,6 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
     ? (isSalesSide ? 'Received In' : 'Paid From')
     : (isSalesSide ? 'Refunded From' : 'Refund Received In');
 
-  let paymentHint = 'Settled immediately — nothing stays outstanding.';
-  if (paymentType === 'Credit') {
-    if (isReturnType) paymentHint = "Adjusts the party's outstanding balance (credit note).";
-    else if (isSalesSide) paymentHint = 'The buyer owes this amount until you record a payment.';
-    else paymentHint = 'You owe the seller this amount until you record a payment.';
-  }
-
   const originalOptions = useMemo(
     () =>
       invoiceRecords
@@ -230,7 +196,7 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
     updateEntry(key, (e) => ({ errors: { ...e.errors, [field]: '' } }));
 
   const addEntry = () =>
-    setEntries((prev) => applySuggestions([...prev, newEntry()], invoiceRecords, numberPrefix, numberStart));
+    setEntries((prev) => applySuggestions([...prev, newEntry(gstRate)], invoiceRecords, numberPrefix, numberStart));
 
   const removeEntry = (key) =>
     setEntries((prev) =>
@@ -263,7 +229,7 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
   const changeInvoiceMode = (value) => {
     if (value === withInvoice) return;
     const apply = (keepFirstOnly) => {
-      setWithInvoice(value);
+      setOption({ withInvoice: value });
       setEntries((prev) =>
         (keepFirstOnly ? prev.slice(0, 1) : prev).map((e) => ({
           ...e,
@@ -288,10 +254,37 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
   };
 
   const changeItemMode = (value) => {
-    setWithItems(value);
+    setOption({ withItems: value });
     setEntries((prev) =>
       prev.map((e) => ({ ...e, itemErrors: [], errors: { ...e.errors, lumpAmount: '' } }))
     );
+  };
+
+  // Each type has its own settings. Several entries can only be unbilled, so that much is kept while there are more than one.
+  const changeInvoiceType = (type) => {
+    const next = settings[type];
+    setInvoiceType(type);
+    setOptions(entries.length > 1 ? { ...next, withInvoice: false } : next);
+    resetPartyFields();
+    // Rows not filled in yet take the new type's usual GST rate
+    setEntries((prev) =>
+      prev.map((e) => ({
+        ...e,
+        itemErrors: [],
+        errors: { ...e.errors, lumpAmount: '' },
+        lumpTaxRate: e.lumpAmount ? e.lumpTaxRate : next.gstRate,
+        items: e.items.map((it) => (it.description || it.quantity || it.rate ? it : { ...it, taxRate: next.gstRate })),
+      }))
+    );
+  };
+
+  const changeOption = (patch) => {
+    if ('withInvoice' in patch) changeInvoiceMode(patch.withInvoice);
+    else if ('withItems' in patch) changeItemMode(patch.withItems);
+    else {
+      setOption(patch);
+      if ('returnKind' in patch || 'returnType' in patch) resetPartyFields();
+    }
   };
 
   // Picking/typing an original invoice makes a single return follow that invoice's mode and tax treatment.
@@ -300,9 +293,11 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
     if (entries.length !== 1) return;
     const match = invoiceRecords.find((r) => r.id === id.trim());
     if (match) {
-      setWithInvoice(match.withInvoice !== false);
-      setTaxKind(match.taxType === 'Taxable' ? 'tax' : 'nontax');
-      if (match.supplyType) setSupplyType(match.supplyType);
+      setOption({
+        withInvoice: match.withInvoice !== false,
+        taxKind: match.taxType === 'Taxable' ? 'tax' : 'nontax',
+        ...(match.supplyType ? { supplyType: match.supplyType } : {}),
+      });
     }
   };
 
@@ -419,83 +414,21 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
           <Text style={styles.label}>Invoice Type</Text>
           <DropdownField
             value={invoiceType}
-            options={INVOICE_TYPE_OPTIONS}
+            options={typeOptions}
             title="Select Invoice Type"
-            onSelect={(type) => { setInvoiceType(type); resetPartyFields(); }}
+            onSelect={changeInvoiceType}
           />
 
-          {!isTransferEntry ? (
-            <>
-          {/* With / without invoice */}
-          <Text style={[styles.label, styles.labelSpacing]}>Invoice Mode</Text>
-          <RadioGroup value={withInvoice} options={MODE_OPTIONS} onChange={changeInvoiceMode} />
-          <Text style={styles.hintText}>
-            {withInvoice
-              ? 'A formal numbered invoice (INV-…). GST can be applied.'
-              : 'Recorded as an unbilled entry (NB-…) — no tax is charged. It still counts toward balances and payments. You can add several at once.'}
-          </Text>
-
-          {/* With / without item breakup */}
-          <Text style={[styles.label, styles.labelSpacing]}>Item Breakup</Text>
-          <RadioGroup value={withItems} options={ITEM_MODE_OPTIONS} onChange={changeItemMode} />
-          <Text style={styles.hintText}>
-            {withItems
-              ? 'List each item with its quantity and rate.'
-              : 'Enter one lump-sum amount instead of an item breakup (e.g. commission, freight, adjustment).'}
-          </Text>
-            </>
-          ) : null}
-
-          {isReturnType ? (
-            <>
-              <Text style={[styles.label, styles.labelSpacing]}>Return Kind</Text>
-              <RadioGroup value={returnKind} options={RETURN_KINDS} onChange={(v) => { setReturnKind(v); resetPartyFields(); }} />
-              <Text style={styles.hintText}>
-                {isTransferReturn
-                  ? 'Goods the buyer sent back to the seller, against a Transfer Goods invoice. It reduces what the buyer owes you and what you owe the seller. No new invoice is created.'
-                  : 'Goods come back against a sales or purchase invoice.'}
-              </Text>
-
-              {!isTransferReturn ? (
-                <>
-                  <Text style={[styles.label, styles.labelSpacing]}>Return Type</Text>
-                  <RadioGroup value={returnType} options={RETURN_TYPES} onChange={(v) => { setReturnType(v); resetPartyFields(); }} />
-                </>
-              ) : null}
-            </>
-          ) : null}
+          {/* Everything else about the invoice comes from Invoice Settings */}
+          <OptionsCard type={invoiceType} value={options} onChange={changeOption} noun="invoice" settingsName="Invoice Settings" />
 
           {isTransferEntry ? (
             <TransferEntryForm
               onSave={onSave}
+              applyAgainst={options.applyAgainst}
             />
           ) : (
             <>
-          {/* Tax / Non-taxable — only when a real invoice is issued */}
-          {withInvoice ? (
-            <>
-              <Text style={[styles.label, styles.labelSpacing]}>Tax Type</Text>
-              <RadioGroup value={taxKind} options={TAX_KINDS} onChange={setTaxKind} />
-              <Text style={styles.hintText}>
-                {isTaxable
-                  ? withItems
-                    ? 'GST is added on each item — pick a rate per item below.'
-                    : 'GST is added on the amount — pick a rate below.'
-                  : 'No tax is charged (bill of supply).'}
-              </Text>
-
-              {isTaxable ? (
-                <>
-                  <Text style={[styles.label, styles.labelSpacing]}>Place of Supply</Text>
-                  <RadioGroup value={supplyType} options={SUPPLY_TYPES} onChange={setSupplyType} />
-                  <Text style={styles.hintText}>
-                    {supplyType === 'intra' ? 'Tax splits into CGST + SGST (half each).' : 'Tax is charged as IGST (full rate).'}
-                  </Text>
-                </>
-              ) : null}
-            </>
-          ) : null}
-
           {/* Parties / payment */}
           {isTransfer ? (
             <>
@@ -527,10 +460,6 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
             </>
           ) : (
             <>
-              <Text style={[styles.label, styles.labelSpacing]}>Payment Type</Text>
-              <RadioGroup value={paymentType} options={PAYMENT_TYPES} onChange={setPaymentType} />
-              <Text style={styles.hintText}>{paymentHint}</Text>
-
               {paymentType === 'Credit' ? (
                 <>
                   <Text style={[styles.label, styles.labelSpacing]}>{partyLabel}</Text>
@@ -648,11 +577,13 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
                   <>
                     <Text style={[styles.smallLabel, styles.smallLabelSpacing]}>Items</Text>
                     <ItemsEditor
+                      catalog={catalog}
                       items={entry.items}
                       onChange={(items) => updateEntry(entry.key, { items })}
                       errors={entry.itemErrors}
                       onErrorsChange={(itemErrors) => updateEntry(entry.key, { itemErrors })}
                       taxable={isTaxable}
+                      defaultTaxRate={gstRate}
                     />
                   </>
                 ) : (
@@ -691,7 +622,7 @@ export default function CreateInvoiceScreen({ navigation = null, onBack, onSave 
                         <Text style={[styles.smallLabel, styles.smallLabelSpacing]}>GST Rate</Text>
                         <RadioGroup
                           value={entry.lumpTaxRate}
-                          options={LUMP_GST_RATES.map((rate) => ({ value: rate, label: `${rate}%` }))}
+                          options={GST_RATES.map((rate) => ({ value: rate, label: `${rate}%` }))}
                           onChange={(rate) => updateEntry(entry.key, { lumpTaxRate: rate })}
                         />
                       </>

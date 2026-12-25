@@ -1,4 +1,5 @@
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { PopIn, TouchableOpacity } from './motion';
 import { COLORS } from '../app/utils/theme';
 
 // options: ['Credit', 'Cash'] or [{ value, label }]. Values can be strings or booleans.
@@ -16,7 +17,7 @@ export default function RadioGroup({ value, options = [], onChange, vertical = f
             onPress={() => onChange && onChange(o.value)}
             activeOpacity={0.7}
           >
-            <View style={[styles.outer, on ? styles.outerOn : null]}>{on ? <View style={styles.inner} /> : null}</View>
+            <View style={[styles.outer, on ? styles.outerOn : null]}>{on ? <PopIn style={styles.inner} /> : null}</View>
             <Text style={[styles.label, on ? styles.labelOn : null]}>{o.label}</Text>
           </TouchableOpacity>
         );

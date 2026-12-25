@@ -2,15 +2,16 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  FlatList,
-  ScrollView,
   Alert,
 } from 'react-native';
+import { FlatList, ScrollView, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
+import { inYear } from '../app/utils/periods';
+import FinancialYearBar, { useFinancialYear } from '../components/FinancialYear';
+import { yearLabel } from '../lib/financialYear';
 import { dataStore } from '../app/utils/dataStore';
 import { isReturn } from '../app/utils/invoiceHelpers';
 
@@ -53,6 +54,7 @@ function TypeBadge({ type }) {
 }
 
 export default function ViewReturnsScreen({ navigation = null, onBack, onReturnPress }) {
+  const { year } = useFinancialYear();
   const [filter, setFilter] = useState('All');
   const [returns, setReturns] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -101,8 +103,8 @@ export default function ViewReturnsScreen({ navigation = null, onBack, onReturnP
   };
 
   const filtered = useMemo(() => {
-    return returns.filter((r) => filter === 'All' || r.type === filter);
-  }, [returns, filter]);
+    return returns.filter((r) => (filter === 'All' || r.type === filter) && inYear(r, year));
+  }, [returns, filter, year]);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -115,6 +117,8 @@ export default function ViewReturnsScreen({ navigation = null, onBack, onReturnP
         <Text style={styles.headerTitle}>Returns</Text>
         <View style={styles.backButton} />
       </View>
+
+      <FinancialYearBar />
 
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
@@ -156,7 +160,7 @@ export default function ViewReturnsScreen({ navigation = null, onBack, onReturnP
               <Text style={styles.dateText}>{item.date}</Text>
             </TouchableOpacity>
           )}
-          ListEmptyComponent={<Text style={styles.emptyText}>No returns recorded yet</Text>}
+          ListEmptyComponent={<Text style={styles.emptyText}>No returns found · {yearLabel(year)}</Text>}
           ListHeaderComponent={filtered.length > 0 ? <Text style={styles.hintText}>Long-press an item to delete it</Text> : null}
         />
       )}

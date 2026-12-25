@@ -3,41 +3,57 @@ import {
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { ScrollView, TouchableOpacity } from '../components/motion';
 import { dataStore } from '../app/utils/dataStore';
 import { COLORS } from '../app/utils/theme';
-import { validateRequired } from '../app/utils/validators';
+import { validateAmount, validateRequired } from '../app/utils/validators';
 import DateField, { formatDate } from '../components/DateField';
 import DropdownField from '../components/DropdownField';
 import ItemsEditor, {
+  GST_RATES,
   createEmptyItem,
+  itemsTax,
   itemsTotal,
   serializeItems,
   validateItems,
 } from '../components/ItemsEditor';
+import OptionsCard from '../components/OptionsCard';
 import RadioGroup from '../components/RadioGroup';
+import { enabledTypes } from '../lib/invoiceSettings';
+import { useItemList } from '../lib/itemList';
+import { DEFAULT_ORDER_SETTINGS, ORDER_TYPES } from '../lib/orderSettings';
 
-const ORDER_TYPES = ['Sales Order', 'Purchase Order'];
+const round2 = (n) => Math.round(n * 100) / 100;
+const money = (n) => `₹ ${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
-export default function CreateOrderScreen({ navigation = null, onBack, onSave }) {
-  const [orderType, setOrderType] = useState('Sales Order');
+export default function CreateOrderScreen({ navigation = null, settings = DEFAULT_ORDER_SETTINGS, onBack, onSave }) {
+  const typeOptions = enabledTypes(settings, ORDER_TYPES); // types switched off in Order Settings are not offered
+  const [orderType, setOrderType] = useState(typeOptions[0].value);
+  // Starts from Order Settings; "Change" adjusts it for this order only
+  const [options, setOptions] = useState(settings[orderType]);
+  const { withInvoice, withItems, taxKind, supplyType, paymentType, gstRate } = options;
   const [party, setParty] = useState('');
+  const [seller, setSeller] = useState(''); // Transfer Order: who the goods come from
+  const [buyer, setBuyer] = useState(''); // Transfer Order: who the goods go to
+  const [lumpAmount, setLumpAmount] = useState(''); // without item breakup: one amount
+  const [lumpDescription, setLumpDescription] = useState('');
+  const [lumpTaxRate, setLumpTaxRate] = useState(gstRate);
   const [orderDate, setOrderDate] = useState(new Date());
   const [deliveryDate, setDeliveryDate] = useState(null);
-  const [items, setItems] = useState(() => [createEmptyItem()]);
+  const [items, setItems] = useState(() => [createEmptyItem(gstRate)]);
   const [itemErrors, setItemErrors] = useState([]);
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState({});
 
+  const catalog = useItemList();
   const [buyerNames, setBuyerNames] = useState([]);
   const [sellerNames, setSellerNames] = useState([]);
 
@@ -56,7 +72,25 @@ export default function CreateOrderScreen({ navigation = null, onBack, onSave })
   const isSales = orderType === 'Sales Order';
   const partyLabel = isSales ? 'Buyer' : 'Seller';
   const partyOptions = isSales ? buyerNames : sellerNames;
-  const total = useMemo(() => itemsTotal(items), [items]);
+  const isTransfer = orderType === 'Transfer Order';
+  const isTaxable = withInvoice && taxKind === 'tax';
+  const subtotal = useMemo(() => round2(withItems ? itemsTotal(items) : Number(lumpAmount) || 0), [withItems, items, lumpAmount]);
+  const tax = !isTaxable ? 0 : round2(withItems ? itemsTax(items) : (subtotal * Number(lumpTaxRate)) / 100);
+  const total = round2(subtotal + tax);
+
+  // Each type has its own settings; rows not filled in yet take the new type's usual GST rate
+  const changeType = (type) => {
+    const next = settings[type];
+    setOrderType(type);
+    setOptions(next);
+    setParty('');
+    setSeller('');
+    setBuyer('');
+    setErrors({});
+    setItemErrors([]);
+    setItems((prev) => prev.map((it) => (it.description || it.quantity || it.rate ? it : { ...it, taxRate: next.gstRate })));
+    if (!lumpAmount) setLumpTaxRate(next.gstRate);
+  };
 
   const handleBack = () => {
     if (onBack) return onBack();
@@ -67,14 +101,20 @@ export default function CreateOrderScreen({ navigation = null, onBack, onSave })
 
   const validate = () => {
     const next = {
-      party: validateRequired(party, partyLabel),
+      party: isTransfer ? '' : validateRequired(party, partyLabel),
+      seller: isTransfer ? validateRequired(seller, 'Seller') : '',
+      buyer: isTransfer ? validateRequired(buyer, 'Buyer') : '',
+      lumpAmount: withItems ? '' : validateAmount(lumpAmount),
       orderDate: orderDate ? '' : 'Order date is required',
       deliveryDate: deliveryDate ? '' : 'Delivery date is required',
     };
+    if (isTransfer && seller.trim() && seller.trim().toLowerCase() === buyer.trim().toLowerCase()) {
+      next.buyer = 'Buyer and seller must be different';
+    }
     if (orderDate && deliveryDate && startOfDay(deliveryDate) < startOfDay(orderDate)) {
       next.deliveryDate = 'Delivery date cannot be before the order date';
     }
-    const { errors: itemErrs, valid: itemsValid } = validateItems(items);
+    const { errors: itemErrs, valid: itemsValid } = withItems ? validateItems(items) : { errors: [], valid: true };
     setItemErrors(itemErrs);
     setErrors(next);
     return itemsValid && Object.values(next).every((v) => !v);
@@ -85,12 +125,21 @@ export default function CreateOrderScreen({ navigation = null, onBack, onSave })
     if (onSave) {
       onSave({
         orderType,
-        side: isSales ? 'sales' : 'purchase',
-        party: party.trim(),
+        side: isTransfer ? 'transfer' : isSales ? 'sales' : 'purchase',
+        ...(isTransfer ? { party: '', seller: seller.trim(), buyer: buyer.trim() } : { party: party.trim() }),
         orderDate: formatDate(orderDate),
         deliveryDate: formatDate(deliveryDate),
-        items: serializeItems(items),
-        amount: Number(total.toFixed(2)),
+        withInvoice,
+        hasItems: withItems,
+        items: withItems ? serializeItems(items, isTaxable) : [],
+        description: withItems ? '' : lumpDescription.trim(),
+        taxType: isTaxable ? 'Taxable' : 'Non-Taxable',
+        taxRate: Number(lumpTaxRate) || 0, // used without item breakup
+        supplyType,
+        paymentType: isTransfer ? 'Credit' : paymentType,
+        subtotal,
+        taxAmount: tax,
+        amount: total,
         notes: notes.trim(),
         status: 'Pending',
       });
@@ -113,21 +162,58 @@ export default function CreateOrderScreen({ navigation = null, onBack, onSave })
           <Text style={styles.label}>Order Type</Text>
           <RadioGroup
             value={orderType}
-            options={ORDER_TYPES}
-            onChange={(v) => { setOrderType(v); setParty(''); clearError('party'); }}
+            options={typeOptions}
+            onChange={changeType}
+          />
+          <OptionsCard
+            type={orderType}
+            value={options}
+            onChange={(patch) => setOptions((o) => ({ ...o, ...patch }))}
+            noun="order"
+            settingsName="Order Settings"
           />
 
-          <Text style={[styles.label, styles.labelSpacing]}>{partyLabel}</Text>
-          <DropdownField
-            value={party}
-            options={partyOptions}
-            allowCustom
-            title={`Select ${partyLabel}`}
-            placeholder={`Select or search a ${partyLabel.toLowerCase()}`}
-            error={errors.party}
-            onSelect={(v) => { setParty(v); clearError('party'); }}
-          />
-          {errors.party ? <Text style={styles.errorText}>{errors.party}</Text> : null}
+          {isTransfer ? (
+            <>
+              <Text style={styles.transferHint}>Goods go directly from the seller to the buyer.</Text>
+              <Text style={[styles.label, styles.labelSpacing]}>From (Seller)</Text>
+              <DropdownField
+                value={seller}
+                options={sellerNames}
+                allowCustom
+                title="Select Seller"
+                placeholder="Select or search a seller"
+                error={errors.seller}
+                onSelect={(v) => { setSeller(v); clearError('seller'); }}
+              />
+              {errors.seller ? <Text style={styles.errorText}>{errors.seller}</Text> : null}
+              <Text style={[styles.label, styles.labelSpacing]}>To (Buyer)</Text>
+              <DropdownField
+                value={buyer}
+                options={buyerNames}
+                allowCustom
+                title="Select Buyer"
+                placeholder="Select or search a buyer"
+                error={errors.buyer}
+                onSelect={(v) => { setBuyer(v); clearError('buyer'); }}
+              />
+              {errors.buyer ? <Text style={styles.errorText}>{errors.buyer}</Text> : null}
+            </>
+          ) : (
+            <>
+              <Text style={[styles.label, styles.labelSpacing]}>{partyLabel}</Text>
+              <DropdownField
+                value={party}
+                options={partyOptions}
+                allowCustom
+                title={`Select ${partyLabel}`}
+                placeholder={`Select or search a ${partyLabel.toLowerCase()}`}
+                error={errors.party}
+                onSelect={(v) => { setParty(v); clearError('party'); }}
+              />
+              {errors.party ? <Text style={styles.errorText}>{errors.party}</Text> : null}
+            </>
+          )}
 
           <View style={styles.row2}>
             <View style={styles.col}>
@@ -154,20 +240,62 @@ export default function CreateOrderScreen({ navigation = null, onBack, onSave })
             </View>
           </View>
 
+          {withItems ? (
+            <>
           <Text style={[styles.label, styles.labelSpacing]}>Items</Text>
           <ItemsEditor
+            catalog={catalog}
             items={items}
             onChange={setItems}
             errors={itemErrors}
             onErrorsChange={setItemErrors}
+            taxable={isTaxable}
+            defaultTaxRate={gstRate}
           />
+            </>
+          ) : (
+            <>
+              <Text style={[styles.label, styles.labelSpacing]}>Description (optional)</Text>
+              <View style={styles.inputRow}>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. Goods as per sample"
+                  placeholderTextColor={COLORS.lightGray}
+                  value={lumpDescription}
+                  onChangeText={setLumpDescription}
+                />
+              </View>
+              <Text style={[styles.label, styles.labelSpacing]}>Amount (₹)</Text>
+              <View style={[styles.inputRow, errors.lumpAmount ? styles.inputRowError : null]}>
+                <TextInput
+                  style={styles.input}
+                  placeholder="0.00"
+                  placeholderTextColor={COLORS.lightGray}
+                  keyboardType="decimal-pad"
+                  value={lumpAmount}
+                  onChangeText={(v) => { setLumpAmount(v.replace(/[^0-9.]/g, '')); clearError('lumpAmount'); }}
+                />
+              </View>
+              {errors.lumpAmount ? <Text style={styles.errorText}>{errors.lumpAmount}</Text> : null}
+              {isTaxable ? (
+                <>
+                  <Text style={[styles.label, styles.labelSpacing]}>GST Rate</Text>
+                  <RadioGroup value={lumpTaxRate} options={GST_RATES.map((r) => ({ value: r, label: `${r}%` }))} onChange={setLumpTaxRate} />
+                </>
+              ) : null}
+            </>
+          )}
 
           <View style={styles.totalBox}>
             <View>
               <Text style={styles.totalLabel}>Order Total</Text>
-              <Text style={styles.totalSub}>{items.length} item{items.length === 1 ? '' : 's'}</Text>
+              <Text style={styles.totalSub}>
+                {isTaxable
+                  ? `${money(subtotal)} + ${supplyType === 'intra' ? 'CGST/SGST' : 'IGST'} ${money(tax)}`
+                  : withItems ? `${items.length} item${items.length === 1 ? '' : 's'}` : 'Lump sum'}
+              </Text>
             </View>
-            <Text style={styles.totalValue}>₹ {total.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</Text>
+            <Text style={styles.totalValue}>{money(total)}</Text>
           </View>
 
           <Text style={[styles.label, styles.labelSpacing]}>Notes (optional)</Text>
@@ -235,6 +363,7 @@ const styles = StyleSheet.create({
   input: { flex: 1, fontSize: 15, color: COLORS.navy },
   textArea: { height: 90, alignItems: 'flex-start', paddingTop: 12 },
   textAreaInput: { height: '100%', textAlignVertical: 'top' },
+  transferHint: { fontSize: 12, color: COLORS.gray, fontStyle: 'italic', marginTop: 14 },
   errorText: { fontSize: 12, color: COLORS.red, marginTop: 6 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10 },
   chip: {

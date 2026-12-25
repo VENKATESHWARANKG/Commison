@@ -1,8 +1,24 @@
-import { Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Modal, SafeAreaView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { COLORS } from '../app/utils/theme';
+import { AnimatedPressable, ScrollView, TouchableOpacity } from './motion';
 
 // Everything that used to live under the "More" tab
 const SECTIONS = [
+  {
+    title: 'Parties',
+    items: [
+      { key: 'viewLedgers', label: 'Ledgers', emoji: '📒' },
+    ],
+  },
+  {
+    title: 'Items',
+    items: [
+      { key: 'viewItems', label: 'Items', emoji: '🏷️' },
+    ],
+  },
   {
     title: 'Orders',
     items: [
@@ -24,19 +40,35 @@ const SECTIONS = [
       { key: 'viewLRs', label: "View LR's", emoji: '📋' },
     ],
   },
-  {
-    title: 'Database',
-    items: [{ key: 'records', label: 'All Records', emoji: '🗄️' }],
-  },
 ];
 
 const initialOf = (name) => (name || '').trim().charAt(0).toUpperCase() || '👤';
 
 export default function MenuDrawer({ visible, name, subtitle, onClose, onSelect }) {
+  const { width } = useWindowDimensions();
+  const drawerWidth = Math.min(width * 0.8, 340);
+  const open = useSharedValue(0);
+  // The window stays up until the drawer has slid away
+  const [mounted, setMounted] = useState(visible);
+  if (visible && !mounted) setMounted(true);
+
+  useEffect(() => {
+    if (!mounted) return;
+    open.set(withTiming(visible ? 1 : 0, { duration: visible ? 280 : 200, easing: Easing.out(Easing.cubic) }, (finished) => {
+      'worklet';
+      if (finished && !visible) scheduleOnRN(setMounted, false);
+    }));
+  }, [open, visible, mounted]);
+
+  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (open.get() - 1) * drawerWidth }] }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: open.get() }));
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={styles.drawer}>
+        {/* tapping the dimmed area closes the menu */}
+        <AnimatedPressable style={[styles.backdrop, backdropStyle]} onPress={onClose} />
+        <Animated.View style={[styles.drawer, { width: drawerWidth }, drawerStyle]}>
           <SafeAreaView style={styles.safeArea}>
             <View style={styles.header}>
               <View style={styles.avatar}>
@@ -73,10 +105,7 @@ export default function MenuDrawer({ visible, name, subtitle, onClose, onSelect 
               ))}
             </ScrollView>
           </SafeAreaView>
-        </View>
-
-        {/* tapping the dimmed area closes the menu */}
-        <Pressable style={styles.backdrop} onPress={onClose} />
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -84,9 +113,9 @@ export default function MenuDrawer({ visible, name, subtitle, onClose, onSelect 
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, flexDirection: 'row' },
-  drawer: { width: '80%', maxWidth: 340, backgroundColor: COLORS.white },
+  drawer: { backgroundColor: COLORS.white },
   safeArea: { flex: 1 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

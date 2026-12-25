@@ -6,12 +6,13 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { TouchableOpacity } from './motion';
 import { COLORS } from '../app/utils/theme';
 
 // options: ['Cash', 'HDFC Bank'] or [{ value, label, description? }]
+// multiple: `value` is an array; tapping an option calls onSelect(option value) to add or remove it, and the list stays open
 // allowCustom: lets the person use a typed value that isn't in the list (shown as: Use "typed text")
 const normalize = (o) => (typeof o === 'string' ? { value: o, label: o } : o);
 
@@ -23,15 +24,17 @@ export default function DropdownField({
   title = 'Select',
   error,
   allowCustom = false,
+  multiple = false,
   searchPlaceholder = 'Search…',
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
   const items = useMemo(() => options.map(normalize), [options]);
-  const selected = items.find((o) => o.value === value);
+  const isChosen = (o) => (multiple ? value.includes(o.value) : o.value === value);
+  const selected = multiple ? null : items.find(isChosen);
   // A typed value that isn't in the list still shows in the field
-  const shownLabel = selected ? selected.label : allowCustom && value ? String(value) : '';
+  const shownLabel = multiple ? value.join(', ') : selected ? selected.label : allowCustom && value ? String(value) : '';
 
   const q = query.trim().toLowerCase();
   // Matches in the name come first; matches only in the description (e.g. a party name on an invoice) follow
@@ -49,7 +52,7 @@ export default function DropdownField({
     setQuery('');
   };
   const choose = (v) => {
-    close();
+    if (!multiple) close();
     if (onSelect) onSelect(v);
   };
 
@@ -95,7 +98,7 @@ export default function DropdownField({
               keyExtractor={(item) => String(item.value)}
               keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => {
-                const isSelected = item.value === value;
+                const isSelected = isChosen(item);
                 return (
                   <TouchableOpacity
                     style={[styles.option, isSelected ? styles.optionSelected : null]}
@@ -129,7 +132,7 @@ export default function DropdownField({
             />
 
             <TouchableOpacity style={styles.cancelButton} onPress={close}>
-              <Text style={styles.cancelText}>Cancel</Text>
+              <Text style={[styles.cancelText, multiple ? styles.doneText : null]}>{multiple ? 'Done' : 'Cancel'}</Text>
             </TouchableOpacity>
           </Pressable>
         </Pressable>
@@ -216,4 +219,5 @@ const styles = StyleSheet.create({
   emptyText: { textAlign: 'center', color: COLORS.gray, paddingVertical: 24 },
   cancelButton: { alignItems: 'center', paddingVertical: 14, marginTop: 8 },
   cancelText: { fontSize: 15, fontWeight: '600', color: COLORS.gray },
+  doneText: { color: COLORS.blue },
 });

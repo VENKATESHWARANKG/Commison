@@ -2,16 +2,16 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  FlatList,
-  ScrollView,
   Alert,
 } from 'react-native';
+import { FlatList, ScrollView, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
-import BottomTabBar from '../components/BottomTabBar';
+import { inYear } from '../app/utils/periods';
+import FinancialYearBar, { useFinancialYear } from '../components/FinancialYear';
+import { yearLabel } from '../lib/financialYear';
 import { dataStore } from '../app/utils/dataStore';
 
 const FILTERS = ['All', 'Payment', 'Receipt', 'Contra', 'Settlement'];
@@ -55,11 +55,11 @@ function toSettlementRow(record) {
 }
 
 export default function PaymentsScreen({
-  navigation = null,
+  onBack,
   onPaymentPress,
   onRecordPayment,
-  onTabPress,
 }) {
+  const { year } = useFinancialYear();
   const [filter, setFilter] = useState('All');
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -110,18 +110,23 @@ export default function PaymentsScreen({
     return { icon: '🔁', sign: '', iconStyle: styles.iconWrapNeutral, amountStyle: styles.amountTextNeutral };
   };
 
-  const filtered = payments.filter((p) => filter === 'All' || p.type === filter);
+  const filtered = payments.filter((p) => (filter === 'All' || p.type === filter) && inYear(p, year));
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
 
       <View style={styles.headerRow}>
+        <TouchableOpacity onPress={onBack} style={styles.backButton} accessibilityLabel="Back" hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+          <Text style={styles.backArrow}>←</Text>
+        </TouchableOpacity>
         <Text style={styles.headerTitle}>Payments</Text>
         <TouchableOpacity onPress={onRecordPayment} style={styles.addButton}>
           <Text style={styles.addIcon}>➕</Text>
         </TouchableOpacity>
       </View>
+
+      <FinancialYearBar />
 
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
@@ -167,18 +172,19 @@ export default function PaymentsScreen({
               </TouchableOpacity>
             );
           }}
-          ListEmptyComponent={<Text style={styles.emptyText}>No payments found</Text>}
+          ListEmptyComponent={<Text style={styles.emptyText}>No payments found · {yearLabel(year)}</Text>}
           ListHeaderComponent={filtered.length > 0 ? <Text style={styles.hintText}>Long-press an item to delete it</Text> : null}
         />
       )}
 
-      <BottomTabBar activeTab="payments" onTabPress={onTabPress} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.white },
+  backButton: { width: 36, height: 36, justifyContent: 'center' },
+  backArrow: { fontSize: 22, color: COLORS.navy },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',

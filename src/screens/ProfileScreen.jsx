@@ -1,13 +1,12 @@
 import {
   Alert,
   SafeAreaView,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { ScrollView, TouchableOpacity } from '../components/motion';
 import { COLORS } from '../app/utils/theme';
 import BottomTabBar from '../components/BottomTabBar';
 

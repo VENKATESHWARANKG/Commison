@@ -3,14 +3,14 @@ import {
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { ScrollView, TouchableOpacity } from '../components/motion';
+import { GSTIN_REGEX } from '../app/utils/validators';
 import DropdownField from '../components/DropdownField';
 
 const COLORS = {
@@ -29,8 +29,6 @@ const BUSINESS_TYPES = ['Commission Agent', 'Trader', 'Distributor', 'Broker', '
 const NAME_REGEX = /^[A-Za-z\u00C0-\u024F.]+(?:[ ][A-Za-z\u00C0-\u024F.]+)*$/;
 const MOBILE_REGEX = /^[0-9]{10}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// GSTIN: 2-digit state code + PAN + entity number + Z + check character, e.g. 29ABCDE1234F1Z5
-const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 
 const EMPTY_ERRORS = { businessName: '', city: '', state: '', contactName: '', mobile: '', email: '', gstin: '', pan: '' };

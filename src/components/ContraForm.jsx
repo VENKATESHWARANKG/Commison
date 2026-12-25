@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { TouchableOpacity } from './motion';
 import { dataStore } from '../app/utils/dataStore';
 import { COLORS } from '../app/utils/theme';
 import { validateAmount } from '../app/utils/validators';

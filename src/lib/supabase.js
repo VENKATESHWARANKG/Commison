@@ -14,7 +14,8 @@ export const isSupabaseConfigured = Boolean(supabaseUrl && supabasePublishableKe
 export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabasePublishableKey, {
       auth: {
-        storage: localStorage,
+        // Web pages are first rendered in Node, which has no localStorage; Supabase then uses memory
+        storage: typeof localStorage === 'undefined' ? undefined : localStorage,
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: false,

@@ -112,9 +112,21 @@ const profileStore = {
 };
 
 export const dataStore = {
-  ledgers: fromDatabase(remote.ledgers, 'ledgers'),
-  buyers: fromDatabase(remote.buyers, 'buyers'),
-  sellers: fromDatabase(remote.sellers, 'sellers'),
+  ledgers: {
+    ...fromDatabase(remote.ledgers, 'ledgers'),
+    // Throws on failure: the ledgers screen shows the error itself
+    closingBalances: (asOf) => remote.ledgers.closingBalances(asOf),
+    update: (id, ledger) => remote.ledgers.update(id, ledger),
+    // Throws on failure (e.g. the ledger still has transactions): the edit screen shows the message
+    remove: (id) => remote.ledgers.remove(id),
+  },
+  // statement() throws on failure: the statement screen shows the error itself
+  buyers: { ...fromDatabase(remote.buyers, 'buyers'), statement: (id) => remote.buyers.statement(id) },
+  sellers: { ...fromDatabase(remote.sellers, 'sellers'), statement: (id) => remote.sellers.statement(id) },
+  items: {
+    ...fromDatabase(remote.items, 'items'),
+    update: (id, item) => remote.items.update(id, item),
+  },
   invoices: fromDatabase(remote.invoices, 'invoices'),
   payments: fromDatabase(remote.payments, 'payments'),
   expenses: fromDatabase(remote.expenses, 'expenses'),

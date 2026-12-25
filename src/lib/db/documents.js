@@ -10,7 +10,7 @@
 // Cash invoices also get the receipt / payment voucher that settles them, and every document is posted to
 // ledger_entry. getAll() returns the same record shape the screens used with the on-device store.
 import {
-  check, coreLedger, db, ensureItem, ensureLedger, ensureParty, fromIso, fyFor, insertOne, partyLedgerId, post,
+  check, coreLedger, db, ensureLedger, ensureParty, fromIso, fyFor, insertOne, itemColumns, itemReader, partyLedgerId, post,
   round2, selectAll, toIso, unpost, walkinSupplier, workspace, WALKIN_SUPPLIER,
 } from './core.js';
 
@@ -22,19 +22,19 @@ const CASH_NOTE = /^Cash (sale|purchase|refund) /;
 // ------------------------------------------------------------------------------------------------
 
 // Invoice lines from the app record. A lump-sum entry becomes one SERVICE line named by its description.
-async function linesOf(r) {
+async function linesOf(r, onReturn = false) {
   const taxable = r.taxType === 'Taxable';
   const inter = r.supplyType === 'inter';
   const src = r.hasItems === false
-    ? [{ description: r.description || 'Lump sum', quantity: 1, rate: r.subtotal, amount: r.subtotal, taxRate: r.taxRate, taxAmount: r.taxAmount, lump: true }]
+    ? [{ description: r.description || 'Lump sum', quantity: 1, rate: r.subtotal, amount: r.subtotal, taxRate: r.taxRate, taxAmount: r.taxAmount }]
     : r.items || [];
   const out = [];
-  for (const it of src) {
-    const item = await ensureItem(it.description, !!it.lump);
+  const columns = await itemColumns(src, { isService: r.hasItems === false, onReturn });
+  for (const [i, it] of src.entries()) {
     const gross = round2(it.amount);
     const tax = taxable ? round2(it.taxAmount) : 0;
     out.push({
-      item_id: item.item_id,
+      ...columns[i],
       qty: Number(it.quantity) || 1,
       rate: Number(it.rate) || 0,
       gross_amount: gross,
@@ -105,6 +105,7 @@ async function saveSalesInvoice(r, extra = {}) {
   const cash = r.paymentType === 'Cash';
   const customer = extra.customer || (!cash && r.party ? await ensureParty(r.party, 'CUSTOMER') : null);
   const debtorLedger = customer ? await partyLedgerId(customer, 'CUSTOMER') : (await coreLedger('walkinCustomer')).ledger_id;
+  const lines = await linesOf(r); // before the invoice itself, so a problem with an item saves nothing
   const si = await insertOne('sales_invoice', {
     company_id: w.companyId, branch_id: w.branchId, fy_id: await fyFor(iso), invoice_no: r.id, invoice_date: iso,
     invoice_type: customer ? 'WHOLESALE' : 'RETAIL', is_cash_sale: cash, customer_id: customer ? customer.party_id : null,
@@ -112,7 +113,6 @@ async function saveSalesInvoice(r, extra = {}) {
     received_amount: cash ? round2(r.amount) : 0, payment_status: cash ? 'PAID' : 'UNPAID',
     ...extra.columns,
   }, `save invoice ${r.id}`);
-  const lines = await linesOf(r);
   if (lines.length) {
     check(await db().from('sales_invoice_item').insert(lines.map((l, i) => ({ ...l, sales_invoice_id: si.sales_invoice_id, line_no: i + 1 }))), 'save the invoice items');
   }
@@ -137,6 +137,7 @@ async function savePurchaseInvoice(r, extra = {}) {
   const cash = r.paymentType === 'Cash';
   const supplier = extra.supplier || (cash || !r.party ? await walkinSupplier() : await ensureParty(r.party, 'SUPPLIER'));
   const creditorLedger = await partyLedgerId(supplier, 'SUPPLIER');
+  const lines = await linesOf(r);
   const pi = await insertOne('purchase_invoice', {
     company_id: w.companyId, branch_id: w.branchId, fy_id: await fyFor(iso), invoice_no: r.id, invoice_date: iso,
     supplier_id: supplier.party_id, supplier_invoice_no: r.id, supplier_invoice_date: iso,
@@ -144,7 +145,6 @@ async function savePurchaseInvoice(r, extra = {}) {
     paid_amount: cash ? round2(r.amount) : 0, payment_status: cash ? 'PAID' : 'UNPAID',
     ...extra.columns,
   }, `save purchase ${r.id}`);
-  const lines = await linesOf(r);
   if (lines.length) {
     check(await db().from('purchase_invoice_item').insert(lines.map((l, i) => ({ ...l, purchase_invoice_id: pi.purchase_invoice_id, line_no: i + 1 }))), 'save the purchase items');
   }
@@ -184,9 +184,11 @@ async function saveReturn(r) {
   const iso = toIso(r.date);
   const sales = r.invoiceType === 'Sales Return';
   const cash = r.paymentType === 'Cash';
-  const lines = await linesOf(r);
+  const lines = await linesOf(r, true);
   const lineRows = lines.map((l, i) => ({
-    line_no: i + 1, item_id: l.item_id, qty: l.qty, rate: l.rate, taxable_amount: l.taxable_amount,
+    line_no: i + 1, item_id: l.item_id, qty: l.qty,
+    ...('unit_id' in l ? { unit_id: l.unit_id } : {}), ...('color' in l ? { color: l.color } : {}),
+    rate: l.rate, taxable_amount: l.taxable_amount,
     tax_percent: l.tax_percent, tax_amount: round2(l.cgst_amount + l.sgst_amount + l.igst_amount), line_total: l.line_total,
   }));
   const amounts = {
@@ -261,7 +263,7 @@ async function addInvoice(r) {
 async function loadAll() {
   const w = await workspace();
   const byCompany = (q) => q.eq('company_id', w.companyId);
-  const [si, sii, pi, pii, sr, sri, pr, pri, parties, items, pays, allocs, ledgerRows] = await Promise.all([
+  const [si, sii, pi, pii, sr, sri, pr, pri, parties, items, pays, allocs, ledgerRows, groups, units] = await Promise.all([
     selectAll('sales_invoice', '*', byCompany),
     selectAll('sales_invoice_item', '*'),
     selectAll('purchase_invoice', '*', byCompany),
@@ -271,12 +273,14 @@ async function loadAll() {
     selectAll('purchase_return', '*', byCompany),
     selectAll('purchase_return_item', '*'),
     selectAll('party', 'party_id,party_name,party_code', byCompany),
-    selectAll('item', 'item_id,item_name,item_type', byCompany),
+    selectAll('item', 'item_id,item_name,item_type,product_category_id', byCompany),
     selectAll('payment', 'payment_id,narration,from_ledger_id,to_ledger_id', byCompany),
     selectAll('payment_allocation', '*'),
     selectAll('ledger', 'ledger_id,ledger_name', byCompany),
+    selectAll('product_category', 'product_category_id,category_name', byCompany),
+    selectAll('unit', 'unit_id,unit_code', byCompany),
   ]);
-  return { si, sii, pi, pii, sr, sri, pr, pri, parties, items, pays, allocs, ledgerRows };
+  return { si, sii, pi, pii, sr, sri, pr, pri, parties, items, pays, allocs, ledgerRows, groups, units };
 }
 
 const groupBy = (rows, key) => {
@@ -291,7 +295,7 @@ function recordFrom(doc, lines, d, extra) {
   const lump = lines.length === 1 && d.itemType.get(lines[0].item_id) === 'SERVICE';
   const items = lines.map((l) => {
     const base = {
-      description: d.itemName.get(l.item_id) || '',
+      ...d.readItem(l),
       quantity: Number(l.qty),
       rate: Number(l.rate),
       amount: Number(l.taxable_amount ?? l.gross_amount),
@@ -334,6 +338,7 @@ async function getAllInvoices() {
     partyName: new Map(raw.parties.map((p) => [p.party_id, p.party_name])),
     partyCode: new Map(raw.parties.map((p) => [p.party_id, p.party_code])),
     itemName: new Map(raw.items.map((i) => [i.item_id, i.item_name])),
+    readItem: itemReader(raw.items, raw.groups, raw.units),
     itemType: new Map(raw.items.map((i) => [i.item_id, i.item_type])),
     payNote: new Map(raw.pays.map((p) => [p.payment_id, p.narration])),
     payById: new Map(raw.pays.map((p) => [p.payment_id, p])),
@@ -438,6 +443,11 @@ async function removeInvoice(no) {
   if (si) {
     blockers.push(...(await userAllocs('sales_invoice_id', si.sales_invoice_id)));
     blockers.push(...(await selectAll('sales_return', 'return_no', (q) => q.eq('sales_invoice_id', si.sales_invoice_id))).map((x) => x.return_no));
+    const trips = await selectAll('shipment_document', 'shipment_id', (q) => q.eq('sales_invoice_id', si.sales_invoice_id));
+    if (trips.length) {
+      const ships = await selectAll('shipment', 'shipment_no', (q) => q.in('shipment_id', trips.map((t) => t.shipment_id)));
+      blockers.push(...ships.map((x) => x.shipment_no));
+    }
   }
   if (pi) {
     blockers.push(...(await userAllocs('purchase_invoice_id', pi.purchase_invoice_id)));

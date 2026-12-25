@@ -1,23 +1,75 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, ScrollView } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { View, Text, StyleSheet, SafeAreaView, StatusBar } from 'react-native';
+import { Appear, CountUp, GrowBar, ScrollView, TouchableOpacity } from '../components/motion';
+import { dataStore } from '../app/utils/dataStore';
+import { periodLabel, periodRange } from '../app/utils/periods';
+import { buildReport } from '../app/utils/reports';
 import { COLORS } from '../app/utils/theme';
+import FinancialYearBar, { useFinancialYear } from '../components/FinancialYear';
+import { isPastYear } from '../lib/financialYear';
 
-const PERIODS = ['Today', 'Week', 'Month', 'Year'];
-
-const SUMMARY = [
-  { key: 'sales', label: 'Total Sales', value: '₹ 1,25,000', pct: 100, tint: COLORS.green, bg: COLORS.greenBg },
-  { key: 'commission', label: 'Commission Earned', value: '₹ 8,500', pct: 7, tint: COLORS.purple, bg: COLORS.purpleBg },
-  { key: 'pending', label: 'Pending Payments', value: '₹ 45,000', pct: 36, tint: COLORS.orange, bg: COLORS.orangeBg },
+const PERIODS = [
+  { key: 'today', label: 'Today' },
+  { key: 'week', label: 'Week' },
+  { key: 'month', label: 'Month' },
+  { key: 'year', label: 'Year' },
 ];
 
-const TOP_PARTIES = [
-  { name: 'Ravi Traders', amount: '₹ 42,000' },
-  { name: 'Global Foods Co.', amount: '₹ 38,500' },
-  { name: 'Metro Distributors', amount: '₹ 21,300' },
+const money = (n) => `₹ ${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+// Cards are grouped so each bar compares like with like (the longest bar in a group is 100%)
+const GROUPS = [
+  {
+    title: 'Trading',
+    items: [
+      { key: 'sales', label: 'Total Sales', hint: 'Net of returns', tint: COLORS.green, bg: COLORS.greenBg },
+      { key: 'purchases', label: 'Total Purchases', hint: 'Net of returns', tint: COLORS.blue, bg: '#E8EEFB' },
+    ],
+  },
+  {
+    title: 'Money',
+    items: [
+      { key: 'received', label: 'Received from Buyers', tint: COLORS.green, bg: COLORS.greenBg },
+      { key: 'paid', label: 'Paid to Sellers', tint: COLORS.purple, bg: COLORS.purpleBg },
+      { key: 'expenses', label: 'Expenses', tint: COLORS.red, bg: '#FDECEC' },
+    ],
+  },
+  {
+    title: 'Pending on these bills',
+    items: [
+      { key: 'toCollect', label: 'To Collect from Buyers', tint: COLORS.orange, bg: COLORS.orangeBg },
+      { key: 'toPay', label: 'To Pay Sellers', tint: COLORS.red, bg: '#FDECEC' },
+    ],
+  },
 ];
 
 export default function ReportsScreen({ navigation = null, onBack }) {
-  const [period, setPeriod] = useState('Month');
+  const { year } = useFinancialYear();
+  const [chosenPeriod, setPeriod] = useState('month');
+  // Today, this week and this month are never in a year that is over: show the whole year
+  const period = isPastYear(year) ? 'year' : chosenPeriod;
+  const [source, setSource] = useState(null); // every record the report is built from
+
+  // Loads on every open, so anything saved moments ago is counted
+  useEffect(() => {
+    let isMounted = true;
+    (async () => {
+      const [invoices, payments, journals, transfers, expenses] = await Promise.all([
+        dataStore.invoices.getAll(),
+        dataStore.payments.getAll(),
+        dataStore.journals.getAll(),
+        dataStore.transfers.getAll(),
+        dataStore.expenses.getAll(),
+      ]);
+      if (isMounted) setSource({ invoices, payments, journals, transfers, expenses });
+    })();
+    return () => { isMounted = false; };
+  }, []);
+
+  const report = useMemo(
+    () => (source ? buildReport({ ...source, range: periodRange(period, year) }) : null),
+    [source, period, year],
+  );
 
   const handleBack = () => {
     if (onBack) return onBack();
@@ -36,41 +88,75 @@ export default function ReportsScreen({ navigation = null, onBack }) {
         <View style={styles.backButton} />
       </View>
 
+      <FinancialYearBar onChange={() => setPeriod('year')} />
+
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.periodRow}>
-          {PERIODS.map((p) => (
+          {PERIODS.filter((p) => p.key === 'year' || !isPastYear(year)).map((p) => (
             <TouchableOpacity
-              key={p}
-              style={[styles.periodChip, period === p ? styles.periodChipActive : null]}
-              onPress={() => setPeriod(p)}
+              key={p.key}
+              style={[styles.periodChip, period === p.key ? styles.periodChipActive : null]}
+              onPress={() => setPeriod(p.key)}
             >
-              <Text style={[styles.periodText, period === p ? styles.periodTextActive : null]}>{p}</Text>
+              <Text style={[styles.periodText, period === p.key ? styles.periodTextActive : null]}>{p.key === 'year' ? periodLabel('year', year) : p.label}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
-        {SUMMARY.map((item) => (
-          <View key={item.key} style={styles.summaryCard}>
-            <View style={styles.summaryTopRow}>
-              <Text style={styles.summaryLabel}>{item.label}</Text>
-              <Text style={[styles.summaryValue, { color: item.tint }]}>{item.value}</Text>
-            </View>
-            <View style={[styles.barTrack, { backgroundColor: item.bg }]}>
-              <View style={[styles.barFill, { width: `${item.pct}%`, backgroundColor: item.tint }]} />
-            </View>
-          </View>
-        ))}
+        {!report ? (
+          <Text style={styles.emptyText}>Loading…</Text>
+        ) : (
+          <Appear>
+            {GROUPS.map((group) => {
+              const max = Math.max(...group.items.map((i) => report.totals[i.key]), 0);
+              return (
+                <View key={group.title}>
+                  <Text style={styles.groupTitle}>{group.title}</Text>
+                  {group.items.map((item, i) => {
+                    const value = report.totals[item.key];
+                    const pct = max > 0 ? Math.max(Math.round((value / max) * 100), value > 0 ? 2 : 0) : 0;
+                    return (
+                      <View key={item.key} style={styles.summaryCard}>
+                        <View style={styles.summaryTopRow}>
+                          <View>
+                            <Text style={styles.summaryLabel}>{item.label}</Text>
+                            {item.hint ? <Text style={styles.summaryHint}>{item.hint}</Text> : null}
+                          </View>
+                          <CountUp style={[styles.summaryValue, { color: item.tint }]} value={value} format={money} />
+                        </View>
+                        <View style={[styles.barTrack, { backgroundColor: item.bg }]}>
+                          <GrowBar pct={pct} delay={200 + i * 120} style={[styles.barFill, { backgroundColor: item.tint }]} />
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              );
+            })}
 
-        <Text style={styles.sectionTitle}>Top Parties by Volume</Text>
-        {TOP_PARTIES.map((party, index) => (
-          <View key={party.name} style={styles.partyRow}>
-            <View style={styles.rankBadge}>
-              <Text style={styles.rankText}>{index + 1}</Text>
-            </View>
-            <Text style={styles.partyName}>{party.name}</Text>
-            <Text style={styles.partyAmount}>{party.amount}</Text>
-          </View>
-        ))}
+            <Text style={styles.sectionTitle}>Top Parties by Volume</Text>
+            {report.topParties.length === 0 ? (
+              <Text style={styles.emptyText}>No sales or purchases in this period</Text>
+            ) : (
+              report.topParties.map((party, index) => (
+                <View key={party.name} style={styles.partyRow}>
+                  <View style={styles.rankBadge}>
+                    <Text style={styles.rankText}>{index + 1}</Text>
+                  </View>
+                  <View style={styles.partyInfo}>
+                    <Text style={styles.partyName} numberOfLines={1}>{party.name}</Text>
+                    <Text style={styles.partySplit} numberOfLines={1}>
+                      {[party.sales ? `Sales ${money(party.sales)}` : '', party.purchases ? `Purchases ${money(party.purchases)}` : '']
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                  </View>
+                  <Text style={styles.partyAmount}>{money(party.total)}</Text>
+                </View>
+              ))
+            )}
+          </Appear>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -92,7 +178,7 @@ const styles = StyleSheet.create({
   backArrow: { fontSize: 22, color: COLORS.navy },
   headerTitle: { fontSize: 16, fontWeight: '700', color: COLORS.navy },
   container: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 32 },
-  periodRow: { flexDirection: 'row', marginBottom: 20 },
+  periodRow: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 10, marginBottom: 20 },
   periodChip: {
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -113,6 +199,11 @@ const styles = StyleSheet.create({
   },
   summaryTopRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
   summaryLabel: { fontSize: 13, color: COLORS.gray, fontWeight: '600' },
+  summaryHint: { fontSize: 11, color: COLORS.lightGray, marginTop: 2 },
+  groupTitle: { fontSize: 12, fontWeight: '700', color: COLORS.gray, textTransform: 'uppercase', marginBottom: 8, marginTop: 4 },
+  emptyText: { textAlign: 'center', color: COLORS.gray, marginTop: 16, marginBottom: 16 },
+  partyInfo: { flex: 1, marginRight: 8 },
+  partySplit: { fontSize: 11, color: COLORS.gray, marginTop: 2 },
   summaryValue: { fontSize: 15, fontWeight: '700' },
   barTrack: { height: 8, borderRadius: 4, overflow: 'hidden' },
   barFill: { height: '100%', borderRadius: 4 },
@@ -136,6 +227,6 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   rankText: { fontSize: 12, fontWeight: '700', color: COLORS.navy },
-  partyName: { flex: 1, fontSize: 14, color: COLORS.navy, fontWeight: '600' },
+  partyName: { fontSize: 14, color: COLORS.navy, fontWeight: '600' },
   partyAmount: { fontSize: 14, fontWeight: '700', color: COLORS.navy },
 });

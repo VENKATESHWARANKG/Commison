@@ -2,20 +2,22 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  ScrollView,
   Platform,
   Modal,
   Pressable,
 } from 'react-native';
+import { AnimatedPressable, CountUp, PopIn, ScrollView, TouchableOpacity } from '../components/motion';
+import { ZoomIn } from 'react-native-reanimated';
 import BottomTabBar from '../components/BottomTabBar';
 import { dataStore } from '../app/utils/dataStore';
 import { summarizeInvoices, getSide } from '../app/utils/invoiceHelpers';
-import { PERIOD_OPTIONS, periodRange, periodLabel, inRange } from '../app/utils/periods';
+import { PERIOD_OPTIONS, periodRange, periodLabel, inRange, inYear } from '../app/utils/periods';
 import DateField from '../components/DateField';
+import FinancialYearBar, { useFinancialYear } from '../components/FinancialYear';
+import { isPastYear } from '../lib/financialYear';
 
 const COLORS = {
   navy: '#1B2559',
@@ -86,7 +88,10 @@ export default function DashboardScreen({
   const [summaries, setSummaries] = useState([]); // every saved invoice, with its payments/returns applied
 
   // Business Summary period: 'today' | 'week' | 'month' | 'year' | 'custom'
-  const [period, setPeriod] = useState('today');
+  const [chosenPeriod, setPeriod] = useState('today');
+  const { year } = useFinancialYear();
+  // Today, this week and this month are never in a year that is over: show the whole year
+  const period = isPastYear(year) && chosenPeriod !== 'custom' ? 'year' : chosenPeriod;
   const [customFrom, setCustomFrom] = useState(null);
   const [customTo, setCustomTo] = useState(null);
   const [pickerVisible, setPickerVisible] = useState(false);
@@ -112,15 +117,15 @@ export default function DashboardScreen({
   }, []);
 
   const recentInvoices = useMemo(() => {
-    const rows = summaries.map(toRecentRow);
+    const rows = summaries.filter((inv) => inYear(inv, year)).map(toRecentRow);
     rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))); // newest first
     return rows.slice(0, RECENT_LIMIT);
-  }, [summaries]);
+  }, [summaries, year]);
 
   // Sales = invoices to buyers (Sales and Transfer Goods) dated in the period, less their returns.
   // Pending = what those buyers still owe on them.
   const totals = useMemo(() => {
-    const range = periodRange(period, customFrom, customTo);
+    const range = periodRange(period, year, customFrom, customTo);
     let sales = 0;
     let pending = 0;
     summaries.forEach((inv) => {
@@ -130,13 +135,13 @@ export default function DashboardScreen({
       pending += side === 'transfer' ? Number(inv.balanceIn) || 0 : Number(inv.balance) || 0;
     });
     return { sales: round2(sales), pending: round2(pending) };
-  }, [summaries, period, customFrom, customTo]);
+  }, [summaries, period, year, customFrom, customTo]);
 
   const summaryCards = [
-    { key: 'sales', label: 'Total Sales', value: money(totals.sales), emoji: '💰', bg: COLORS.greenBg, tint: COLORS.green },
+    { key: 'sales', label: 'Total Sales', value: totals.sales, emoji: '💰', bg: COLORS.greenBg, tint: COLORS.green },
     // Commission isn't recorded anywhere in the app yet, so there is nothing to total
     { key: 'commission', label: 'Commission', value: '—', emoji: '🎯', bg: COLORS.purpleBg, tint: COLORS.purple },
-    { key: 'pending', label: 'Pending Payments', value: money(totals.pending), emoji: '⏳', bg: COLORS.orangeBg, tint: COLORS.orange },
+    { key: 'pending', label: 'Pending Payments', value: totals.pending, emoji: '⏳', bg: COLORS.orangeBg, tint: COLORS.orange },
   ];
 
   const openPicker = () => {
@@ -193,11 +198,13 @@ export default function DashboardScreen({
       </View>
 
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
+        <FinancialYearBar style={styles.yearBar} onChange={() => setPeriod('year')} />
+
         {/* Business Summary */}
         <View style={styles.sectionRow}>
           <Text style={styles.sectionTitle}>Business Summary</Text>
           <TouchableOpacity style={styles.todayPill} onPress={openPicker}>
-            <Text style={styles.todayText}>{periodLabel(period, customFrom, customTo)} ⌄</Text>
+            <Text style={styles.todayText}>{periodLabel(period, year, customFrom, customTo)} ⌄</Text>
           </TouchableOpacity>
         </View>
 
@@ -207,7 +214,9 @@ export default function DashboardScreen({
               <View style={[styles.summaryIconWrap, { backgroundColor: card.bg }]}>
                 <Text style={styles.summaryIconEmoji}>{card.emoji}</Text>
               </View>
-              <Text style={styles.summaryValue}>{card.value}</Text>
+              {typeof card.value === 'number'
+                ? <CountUp style={styles.summaryValue} value={card.value} format={money} />
+                : <Text style={styles.summaryValue}>{card.value}</Text>}
               <Text style={styles.summaryLabel}>{card.label}</Text>
             </View>
           ))}
@@ -216,16 +225,16 @@ export default function DashboardScreen({
         {/* Quick Actions */}
         <Text style={[styles.sectionTitle, styles.sectionSpacing]}>Quick Actions</Text>
         <View style={styles.actionsGrid}>
-          {QUICK_ACTIONS.map((action) => (
+          {QUICK_ACTIONS.map((action, i) => (
             <TouchableOpacity
               key={action.key}
               style={styles.actionCard}
               activeOpacity={0.7}
               onPress={() => onQuickAction && onQuickAction(action.key)}
             >
-              <View style={[styles.actionIconWrap, { backgroundColor: action.bg }]}>
+              <PopIn delay={200 + i * 60} style={[styles.actionIconWrap, { backgroundColor: action.bg }]}>
                 <Text style={styles.actionIconEmoji}>{action.emoji}</Text>
-              </View>
+              </PopIn>
               <Text style={styles.actionLabel}>{action.label}</Text>
             </TouchableOpacity>
           ))}
@@ -241,7 +250,7 @@ export default function DashboardScreen({
 
         {recentInvoices.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>No invoices yet. Tap Create Invoice to add your first one.</Text>
+            <Text style={styles.emptyText}>No invoices found · {periodLabel('year', year)}</Text>
           </View>
         ) : null}
 
@@ -270,9 +279,9 @@ export default function DashboardScreen({
       {/* Business Summary period picker */}
       <Modal visible={pickerVisible} transparent animationType="fade" onRequestClose={() => setPickerVisible(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setPickerVisible(false)}>
-          <Pressable style={styles.modalCard} onPress={() => {}}>
+          <AnimatedPressable entering={ZoomIn.duration(220)} style={styles.modalCard} onPress={() => {}}>
             <Text style={styles.modalTitle}>Show summary for</Text>
-            {PERIOD_OPTIONS.map((opt) => {
+            {PERIOD_OPTIONS.filter((opt) => !isPastYear(year) || opt.key === 'year' || opt.key === 'custom').map((opt) => {
               const selected = opt.key === 'custom' ? showCustom : !showCustom && period === opt.key;
               return (
                 <TouchableOpacity
@@ -280,7 +289,7 @@ export default function DashboardScreen({
                   style={[styles.periodOption, selected ? styles.periodOptionSelected : null]}
                   onPress={() => choosePeriod(opt.key)}
                 >
-                  <Text style={[styles.periodOptionText, selected ? styles.periodOptionTextSelected : null]}>{opt.label}</Text>
+                  <Text style={[styles.periodOptionText, selected ? styles.periodOptionTextSelected : null]}>{opt.key === 'year' ? periodLabel('year', year) : opt.label}</Text>
                   {selected ? <Text style={styles.periodCheck}>✓</Text> : null}
                 </TouchableOpacity>
               );
@@ -309,7 +318,7 @@ export default function DashboardScreen({
                 </TouchableOpacity>
               </View>
             ) : null}
-          </Pressable>
+          </AnimatedPressable>
         </Pressable>
       </Modal>
 
@@ -372,6 +381,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
   },
+  yearBar: { paddingHorizontal: 0, paddingTop: 0 },
   bodyContent: {
     paddingHorizontal: 20,
     paddingTop: 20,
